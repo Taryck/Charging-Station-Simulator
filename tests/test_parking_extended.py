@@ -68,3 +68,41 @@ def test_overload_timer_resets_when_current_drops_below_threshold():
         p.tick(1)
     assert p.overload_elapsed == 0
     assert not p.tripped
+
+
+def test_ev_request_is_independent_from_station_authorization():
+    p = Parking(count=1, seed=7, limits={"l1": 100, "l2": 100, "l3": 100})
+    c = p.chargers[0]
+    c.starting_current = 16
+    assert c.start()
+    assert c.set_current(12)
+    for _ in range(40):
+        p.tick(.5)
+    assert c.vehicle_demand == 16
+    assert c.setpoint == 12
+    assert abs(c.actual - 12) < .001
+
+    assert c.set_current(32)
+    for _ in range(40):
+        p.tick(.5)
+    assert c.setpoint == 32
+    assert abs(c.actual - 16) < .001
+
+
+def test_resume_preserves_energy_delivered_and_reduced_station_limit():
+    p = Parking(count=1, seed=8, limits={"l1": 100, "l2": 100, "l3": 100})
+    c = p.chargers[0]
+    c.starting_current = 20
+    assert c.start()
+    assert c.set_current(12)
+    for _ in range(30):
+        p.tick(.5)
+    previous = c.delivered_kwh
+    assert previous > 0
+    c.stop()
+    for _ in range(5):
+        p.tick(.5)
+    assert c.state == "idle"
+    assert c.start()
+    assert c.setpoint == 12
+    assert c.delivered_kwh == previous
