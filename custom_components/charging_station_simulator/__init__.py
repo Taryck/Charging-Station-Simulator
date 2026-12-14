@@ -4,6 +4,9 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 import logging
+from dataclasses import asdict, fields
+from homeassistant.helpers.storage import Store
+from .model import Charger
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -25,9 +28,33 @@ class SimulationRuntime:
             limits={p: float(config[f"limit_{p}"]) for p in ("l1", "l2", "l3")},
             trip_delay=float(config["trip_delay"]), seed=int(config["seed"]),
         )
+        self.store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_sessions")
         self.task: asyncio.Task | None = None
         self.scenario = "balanced"
         self.signal = f"{DOMAIN}_{entry.entry_id}_updated"
+
+    def session_data(self):
+        return {
+            "chargers": [asdict(c) for c in self.parking.chargers],
+            "tripped": self.parking.tripped,
+            "overload_elapsed": self.parking.overload_elapsed,
+            "elapsed": self.parking.elapsed,
+            "scenario": self.scenario,
+        }
+
+    async def restore(self):
+        saved = await self.store.async_load()
+        if not saved:
+            return
+        allowed = {f.name for f in fields(Charger)}
+        for row in saved.get("chargers", []):
+            index = row.get("index")
+            if isinstance(index, int) and 1 <= index <= self.parking.count:
+                self.parking.chargers[index - 1] = Charger(**{k: v for k, v in row.items() if k in allowed})
+        self.parking.tripped = bool(saved.get("tripped", False))
+        self.parking.overload_elapsed = float(saved.get("overload_elapsed", 0))
+        self.parking.elapsed = float(saved.get("elapsed", 0))
+        self.scenario = saved.get("scenario", "balanced")
 
     def update(self):
         async_dispatcher_send(self.hass, self.signal)
@@ -35,6 +62,7 @@ class SimulationRuntime:
     async def run(self):
         loop = asyncio.get_running_loop()
         last = loop.time()
+        last_save = last
         try:
             while True:
                 await asyncio.sleep(0.5)
@@ -43,16 +71,22 @@ class SimulationRuntime:
                 self.parking.tick(min(now - last, 2.0))
                 last = now
                 self.update()
+                if now - last_save >= 5:
+                    await self.store.async_save(self.session_data())
+                    last_save = now
         except asyncio.CancelledError:
             raise
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     runtime = SimulationRuntime(hass, entry)
+    await runtime.restore()
     entry.runtime_data = runtime
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     runtime.task = hass.async_create_task(runtime.run(), f"{DOMAIN} tick")
     entry.async_on_unload(entry.add_update_listener(_entry_updated))
+    from .dashboard import register
+    await register(hass, entry)
     return True
 
 
@@ -66,4 +100,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
         runtime.task.cancel()
         with suppress(asyncio.CancelledError):
             await runtime.task
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await runtime.store.async_save(runtime.session_data())
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        from .dashboard import unregister
+        unregister(hass, entry)
+    return unloaded

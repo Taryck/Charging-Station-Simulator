@@ -27,19 +27,35 @@ class Charger:
     _stop_remaining: float = 0.0
 
     @property
+    def vehicle_demand(self) -> float:
+        return self.starting_current
+
+    @property
+    def remaining_kwh(self) -> float:
+        return max(0.0, self.target_kwh - self.delivered_kwh)
+
+    @property
     def active_phases(self) -> tuple[str, ...]:
         return PHASES if self.mode == "tri" else (self.mode,)
 
     def start(self) -> bool:
         if self.state in ("charging", "stopping"):
             return False
-        if not self.hardware_min <= self.starting_current <= self.hardware_max:
+        # A fresh session starts from the EV's requested current; a resumed
+        # session retains the station's possibly reduced authorization.
+        fresh = self.state in ("idle", "complete") and (
+            self.delivered_kwh <= 0 or self.state == "complete"
+        )
+        requested = self.starting_current if fresh else self.setpoint
+        if not self.hardware_min <= requested <= self.hardware_max:
             return False
-        self.setpoint = self.starting_current
+        if fresh:
+            self.setpoint = requested
+        if self.state == "complete":
+            self.delivered_kwh = 0.0
+            self._taper_elapsed = None
         self.actual = 0.0
-        self.delivered_kwh = 0.0
         self._stop_remaining = 0.0
-        self._taper_elapsed = None
         self.state = "charging"
         return True
 
@@ -73,7 +89,7 @@ class Charger:
         """
         fraction = min(1.0, max(0.0, elapsed / TAPER_DURATION_S))
         # From the starting reference down to ~half, then slowly to the floor.
-        reference = max(self.hardware_min, self.setpoint)
+        reference = max(self.hardware_min, min(self.vehicle_demand, self.setpoint))
         knee = max(self.hardware_min, reference * 0.52)
         if fraction < 0.15:
             return reference + (knee - reference) * fraction / 0.15
@@ -81,7 +97,7 @@ class Charger:
 
     def _taper_energy_kwh(self) -> float:
         """Energy expected over a 20-minute taper at the present setpoint."""
-        reference = max(self.hardware_min, self.setpoint)
+        reference = max(self.hardware_min, min(self.vehicle_demand, self.setpoint))
         knee = max(self.hardware_min, reference * 0.52)
         # Integral of two linear segments, weighted by their durations.
         avg_a = 0.15 * (reference + knee) / 2 + 0.85 * (knee + self.hardware_min) / 2
@@ -94,9 +110,9 @@ class Charger:
             if (self._taper_elapsed is None
                     and self.target_kwh - self.delivered_kwh <= self._taper_energy_kwh()):
                 self._taper_elapsed = 0.0
-            desired = self.setpoint
+            desired = min(self.vehicle_demand, self.setpoint)
             if self._taper_elapsed is not None:
-                desired = min(self.setpoint, self._taper_current(self._taper_elapsed))
+                desired = min(self.vehicle_demand, self.setpoint, self._taper_current(self._taper_elapsed))
                 self._taper_elapsed += dt * time_factor
             self.actual += min(abs(desired - self.actual), rng.uniform(1, 2) * dt) * (1 if desired > self.actual else -1)
         elif self.state == "stopping":
@@ -185,6 +201,7 @@ class Parking:
             c.mode = self.rng.choice(MODES)
             c.target_kwh = round(self.rng.uniform(minimum_kwh, maximum_kwh), 2)
             c.starting_current = float(self.rng.randint(int(c.hardware_min), int(c.hardware_max)))
+            c.setpoint = c.starting_current
             c.start()
 
     def load_scenario(self, data: dict) -> None:
@@ -208,6 +225,7 @@ class Parking:
             c.target_kwh = float(row.get("target_kwh", c.target_kwh))
             if c.hardware_min > c.hardware_max or c.target_kwh <= 0:
                 raise ValueError("Invalid charger limits or energy target")
+            c.setpoint = min(c.hardware_max, max(c.hardware_min, c.starting_current))
             if row.get("start", False):
                 c.start()
         if "limits" in data:
