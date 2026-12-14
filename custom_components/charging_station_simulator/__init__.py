@@ -53,6 +53,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     runtime.task = hass.async_create_task(runtime.run(), f"{DOMAIN} tick")
     entry.async_on_unload(entry.add_update_listener(_entry_updated))
+    from .dashboard import register
+    await register(hass, entry)
     return True
 
 
@@ -66,4 +68,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
         runtime.task.cancel()
         with suppress(asyncio.CancelledError):
             await runtime.task
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        from .dashboard import unregister
+        unregister(hass, entry)
+    return unloaded
