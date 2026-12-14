@@ -41,8 +41,16 @@ class Charger:
     def start(self) -> bool:
         if self.state in ("charging", "stopping"):
             return False
-        if not self.hardware_min <= self.setpoint <= self.hardware_max:
+        # A fresh session starts from the EV's requested current; a resumed
+        # session retains the station's possibly reduced authorization.
+        fresh = self.state in ("idle", "complete") and (
+            self.delivered_kwh <= 0 or self.state == "complete"
+        )
+        requested = self.starting_current if fresh else self.setpoint
+        if not self.hardware_min <= requested <= self.hardware_max:
             return False
+        if fresh:
+            self.setpoint = requested
         if self.state == "complete":
             self.delivered_kwh = 0.0
             self._taper_elapsed = None
