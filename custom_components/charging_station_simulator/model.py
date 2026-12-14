@@ -41,13 +41,13 @@ class Charger:
     def start(self) -> bool:
         if self.state in ("charging", "stopping"):
             return False
-        if not self.hardware_min <= self.starting_current <= self.hardware_max:
+        if not self.hardware_min <= self.setpoint <= self.hardware_max:
             return False
-        self.setpoint = self.starting_current
+        if self.state == "complete":
+            self.delivered_kwh = 0.0
+            self._taper_elapsed = None
         self.actual = 0.0
-        self.delivered_kwh = 0.0
         self._stop_remaining = 0.0
-        self._taper_elapsed = None
         self.state = "charging"
         return True
 
@@ -193,6 +193,7 @@ class Parking:
             c.mode = self.rng.choice(MODES)
             c.target_kwh = round(self.rng.uniform(minimum_kwh, maximum_kwh), 2)
             c.starting_current = float(self.rng.randint(int(c.hardware_min), int(c.hardware_max)))
+            c.setpoint = c.starting_current
             c.start()
 
     def load_scenario(self, data: dict) -> None:
@@ -216,6 +217,7 @@ class Parking:
             c.target_kwh = float(row.get("target_kwh", c.target_kwh))
             if c.hardware_min > c.hardware_max or c.target_kwh <= 0:
                 raise ValueError("Invalid charger limits or energy target")
+            c.setpoint = min(c.hardware_max, max(c.hardware_min, c.starting_current))
             if row.get("start", False):
                 c.start()
         if "limits" in data:
