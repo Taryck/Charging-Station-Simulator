@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 import random
 
 PHASES = ("l1", "l2", "l3")
 MODES = ("tri", "l1", "l2", "l3")
+DEFAULT_TIME_FACTOR = 10.0
 TAPER_DURATION_S = 20 * 60  # Simulated seconds, scaled by Parking.multiplier
 
 
@@ -38,19 +40,57 @@ class Charger:
     def active_phases(self) -> tuple[str, ...]:
         return PHASES if self.mode == "tri" else (self.mode,)
 
+    @property
+    def configuration_locked(self) -> bool:
+        return self.state in ("charging", "stopping")
+
+    @property
+    def can_start(self) -> bool:
+        if self.configuration_locked:
+            return False
+        requested = self.starting_current if self.delivered_kwh <= 0 or self.state == "complete" else self.setpoint
+        return self.hardware_min <= requested <= self.hardware_max
+
+    def configure(self, *, mode=None, demand=None, target=None) -> None:
+        """Change session settings only while stopped; preserve partial energy."""
+        if self.configuration_locked:
+            raise ValueError("Arrêter la borne avant de modifier sa configuration.")
+        if mode is not None and mode not in MODES:
+            raise ValueError("Mode de phases invalide.")
+        if demand is not None and not self.hardware_min <= demand <= self.hardware_max:
+            raise ValueError(f"Demande VE hors limites matérielles ({self.hardware_min:g}–{self.hardware_max:g} A).")
+        if target is not None and not 0.01 <= target <= 500:
+            raise ValueError("Énergie cible : 0,01 à 500 kWh.")
+        if target is not None and self.state != "complete" and target <= self.delivered_kwh:
+            raise ValueError("La cible doit dépasser l’énergie déjà délivrée.")
+        changed = ((mode is not None and mode != self.mode)
+                   or (demand is not None and demand != self.starting_current)
+                   or (target is not None and target != self.target_kwh))
+        if not changed:
+            return
+        if self.state == "complete":
+            self.state = "idle"
+            self.delivered_kwh = 0.0
+        if mode is not None:
+            self.mode = mode
+        if demand is not None:
+            self.starting_current = demand
+        if target is not None:
+            self.target_kwh = target
+        if self.delivered_kwh <= 0:
+            self.setpoint = self.starting_current
+        self._taper_elapsed = None
+
     def start(self) -> bool:
-        if self.state in ("charging", "stopping"):
+        if not self.can_start:
             return False
         # A fresh session starts from the EV's requested current; a resumed
         # session retains the station's possibly reduced authorization.
         fresh = self.state in ("idle", "complete") and (
             self.delivered_kwh <= 0 or self.state == "complete"
         )
-        requested = self.starting_current if fresh else self.setpoint
-        if not self.hardware_min <= requested <= self.hardware_max:
-            return False
         if fresh:
-            self.setpoint = requested
+            self.setpoint = self.starting_current
         if self.state == "complete":
             self.delivered_kwh = 0.0
             self._taper_elapsed = None
@@ -134,7 +174,7 @@ class Charger:
 @dataclass
 class Parking:
     count: int = 10
-    multiplier: float = 5.0
+    multiplier: float = DEFAULT_TIME_FACTOR
     limits: dict[str, float] = field(default_factory=lambda: dict.fromkeys(PHASES, 50.0))
     trip_delay: float = 15.0
     seed: int = 12345
@@ -151,6 +191,11 @@ class Parking:
             raise ValueError("multiplier and trip_delay must be positive")
         self.chargers = [Charger(i) for i in range(1, self.count + 1)]
         self.rng = random.Random(self.seed)
+
+    def set_multiplier(self, value: float) -> None:
+        if not math.isfinite(value) or not 0.1 <= value <= 1000:
+            raise ValueError("Facteur temps : 0,1 à 1000.")
+        self.multiplier = float(value)
 
     def totals(self) -> dict[str, float]:
         currents = [c.current() for c in self.chargers]

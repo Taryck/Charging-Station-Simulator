@@ -1,12 +1,346 @@
-class Dashboard extends HTMLElement {
- set hass(value) { this._hass=value; if(!this.timer && this.isConnected) this.connectedCallback(); }
- connectedCallback(){ if(this.timer)return; this.timer=setInterval(()=>this.refresh(),1500); this.refresh(); }
- disconnectedCallback(){clearInterval(this.timer);this.timer=null;}
- node(tag,text,parent){const n=document.createElement(tag);n.textContent=text;parent.append(n);return n;}
- async refresh(){if(!this._hass || this.busy || this.contains(document.activeElement))return;this.busy=true;try{const data=await this._hass.callWS({type:"charging_station_simulator/dashboard"});this.replaceChildren();this.style.padding="20px";this.style.display="block";for(const e of data){const section=this.node("section","",this);this.node("h2",e.name,section);
-for(const a of ["start","stop"]){const b=this.node("button",a==="start"?"Exécuter":"Stop",section);b.onclick=()=>this.command(e,a);}
-for(const c of e.rows){const row=this.node("p","",section);this.node("span",c.name+" | "+c.state+" | VE "+c.demand+" A | borne "+c.setpoint+" A | réel "+c.actual.toFixed(1)+" A | "+c.target+" kWh | restant "+c.remaining.toFixed(2)+" kWh ",row);for(const a of ["start","stop"]){const b=this.node("button",a,row);b.onclick=()=>this.command(e,a,c.id);}for(const [key,val] of [["demand",c.demand],["target",c.target]]){const input=this.node("input","",row);input.type="number";input.value=val;input.title=key;input.onchange=()=>this.command(e,"edit",c.id,{[key]:Number(input.value)});}}
-}}catch(e){this.replaceChildren();this.node("p",String(e),this);}finally{this.busy=false;}}
-async command(e,action,charger,extra={}){try{await this._hass.callWS({type:"charging_station_simulator/action",entry:e.id,action,...(charger===undefined?{}:{charger}),...extra});}catch(err){alert(err.message||String(err));}this.refresh();}
+const DOMAIN = "charging_station_simulator";
+const STATES = {idle: "À l’arrêt", charging: "En charge", stopping: "Arrêt en cours", complete: "Terminée"};
+const MODES = {tri: "Triphasé", l1: "Mono · L1", l2: "Mono · L2", l3: "Mono · L3"};
+const fmt = (n, digits = 1) => new Intl.NumberFormat("fr-FR", {
+  minimumFractionDigits: digits, maximumFractionDigits: digits
+}).format(n);
+const styles = `
+:host {
+  display:block; min-height:100%; box-sizing:border-box;
+  background:var(--lovelace-background,var(--primary-background-color,#f5f7fa));
+  color:var(--primary-text-color,#202b37); font:14px/1.45 var(--paper-font-body1_-_font-family,Roboto,Arial,sans-serif);
+  --line:var(--divider-color,#dce2e8); --card:var(--card-background-color,#fff);
+  --muted:var(--secondary-text-color,#586676); --accent:var(--primary-color,#1685b7);
+  --live:var(--success-color,#16835a);
 }
-customElements.define("charging-station-simulator-panel",Dashboard);
+* {box-sizing:border-box}
+main {max-width:1600px;margin:auto;padding:22px clamp(12px,2.4vw,32px) 36px}
+header {display:flex; align-items:center; justify-content:space-between; gap:12px;flex-wrap:wrap;margin-bottom:16px}
+h1 {font-size:25px;line-height:1.2;font-weight:650;margin:0 0 4px;letter-spacing:-.4px}
+h2 {font-size:17px;margin:0;font-weight:650}
+p {margin:0;color:var(--muted)}
+section {margin-bottom:24px}
+.toolbar,.metrics,.table-card {background:var(--card);border:1px solid var(--line);border-radius:12px}
+.toolbar {display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 16px;flex-wrap:wrap;margin-bottom:12px}
+.actions,.factor,.legend {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.factor label {font-weight:600}
+.factor small {flex-basis:100%;color:var(--muted)}
+.factor input {width:80px}
+button,input,select {font:inherit;color:inherit}
+button {border:1px solid var(--line);background:var(--card);border-radius:7px;padding:8px 12px;cursor:pointer;font-weight:600;white-space:nowrap;line-height:1.2}
+button:hover:not(:disabled) {border-color:var(--accent)}
+button.primary {background:var(--accent);border-color:var(--accent);color:var(--text-primary-color,#fff)}
+button.stop {color:var(--error-color,#b44141)}
+button:disabled {opacity:.45;cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.metrics {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:16px}
+.metric {padding:12px 14px;min-width:0;border-right:1px solid var(--line)}
+.metric:last-child {border-right:none}
+.metric .label {color:var(--muted);font-size:12px}
+.metric strong {display:block;font-size:21px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+.metric small {color:var(--muted);font-size:11px}
+.metric.over strong {color:var(--error-color,#b44141)}
+.table-card {overflow:hidden}
+.table-head {display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:14px 16px;border-bottom:1px solid var(--line)}
+.legend {font-size:12px;color:var(--muted);gap:12px}
+.legend span {display:flex;align-items:center;gap:5px}
+.swatch {height:13px;width:13px;border-radius:4px;display:inline-block;border:1px solid var(--line)}
+.swatch.config {background:color-mix(in srgb,var(--accent) 10%,var(--card))}
+.swatch.live {border-color:var(--live);background:color-mix(in srgb,var(--live) 9%,var(--card))}
+.swatch.read {background:var(--card)}
+.scroll {overflow:auto;max-height:70vh}
+table {border-collapse:separate;border-spacing:0;width:100%;min-width:815px;font-variant-numeric:tabular-nums}
+th,td {padding:8px 8px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}
+thead th {position:sticky;z-index:2;background:var(--card);color:var(--muted);font-weight:600;font-size:11px;line-height:1.2}
+thead tr:first-child th {top:0;height:29px;letter-spacing:.25px}
+thead tr:nth-child(2) th {top:29px;height:40px}
+th[rowspan] {vertical-align:middle}
+th.config,td.config {background:color-mix(in srgb,var(--accent) 5%,var(--card))}
+th.live,td.live {background:color-mix(in srgb,var(--live) 6%,var(--card))}
+th.config {color:var(--accent)}
+th.live {color:var(--live)}
+td {white-space:nowrap}
+tbody tr:last-child td {border-bottom:none}
+tbody tr:hover td {box-shadow:inset 0 0 0 1000px color-mix(in srgb,var(--primary-text-color,#000) 2%,transparent)}
+.id {font-size:15px;font-weight:700;width:5%}
+.state {display:inline-flex;align-items:center;gap:5px;font-weight:600;font-size:11px;color:var(--muted)}
+.state:before {content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex-shrink:0}
+.state[data-state=charging] {color:var(--live)}
+.state[data-state=stopping] {color:var(--warning-color,#bf750b)}
+.state[data-state=complete] {color:var(--accent)}
+input,select {max-width:100%;min-height:31px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px 7px;font-size:13px}
+input[type=number] {width:64px;text-align:right}
+select {width:102px}
+.live input,.factor input {border-color:var(--live)}
+input:disabled,select:disabled {opacity:1;color:var(--muted);background:color-mix(in srgb,var(--muted) 8%,var(--card));border-color:transparent;cursor:not-allowed}
+.unit {font-size:11px;color:var(--muted);margin-left:3px}
+.measure {font-weight:650;text-align:right}
+.measure small {display:block;font-weight:400;color:var(--muted);font-size:11px}
+progress {display:block;width:100%;height:4px;margin-top:5px;accent-color:var(--accent)}
+.cell-action {text-align:right}
+.cell-action button {font-size:12px;padding:7px 8px;min-width:74px}
+.notice {color:var(--error-color,#b44141);padding:10px 12px;border:1px solid currentColor;border-radius:7px;margin:10px 0}
+.notice:empty {display:none}
+.status {color:var(--muted);font-size:12px}
+.status.tripped {color:var(--error-color,#b44141);font-weight:600}
+.note {padding:10px 16px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+[hidden] {display:none!important}
+@media(max-width:700px){main{padding:12px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric{border-bottom:1px solid var(--line)}.metric:nth-child(even){border-right:none}.metric:last-child{grid-column:span 2;border-bottom:none}.scroll{max-height:65vh}}
+`;
+
+function node(parent, tag, text = "", cls = "") {
+  const element = document.createElement(tag);
+  if (text) element.textContent = text;
+  if (cls) element.className = cls;
+  parent.append(element);
+  return element;
+}
+
+class Dashboard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({mode: "open"});
+    node(this.shadowRoot, "style", styles);
+    this.main = node(this.shadowRoot, "main");
+    this.message = node(this.main, "div", "", "notice");
+    this.message.setAttribute("role", "alert");
+    this.content = node(this.main, "div");
+    this.sections = new Map();
+    this.pending = false;
+    this.generation = 0;
+  }
+  set hass(value) {
+    this._hass = value;
+    if (this.isConnected && !this.timer) this.connectedCallback();
+  }
+  connectedCallback() {
+    if (this.timer) return;
+    this.timer = setInterval(() => this.refresh(), 1500);
+    this.refresh();
+  }
+  disconnectedCallback() {
+    clearInterval(this.timer);
+    this.timer = null;
+  }
+  async refresh() {
+    if (!this._hass || this.fetching || this.pending) return;
+    const generation = this.generation;
+    this.fetching = true;
+    try {
+      const data = await this._hass.callWS({type: DOMAIN + "/dashboard"});
+      if (generation !== this.generation) return;
+      this.render(data);
+    } catch (error) {
+      this.message.textContent = error.message || String(error);
+    } finally {
+      this.fetching = false;
+      if (generation !== this.generation && !this.pending) this.refresh();
+    }
+  }
+  async command(entry, action, charger, extra = {}) {
+    if (this.pending) return;
+    this.pending = true;
+    this.content.inert = true;
+    this.generation++;
+    this.message.textContent = "";
+    try {
+      await this._hass.callWS({type: DOMAIN + "/action", entry, action,
+        ...(charger === undefined ? {} : {charger}), ...extra});
+    } catch (error) {
+      this.message.textContent = error.message || String(error);
+    } finally {
+      this.pending = false;
+      this.content.inert = false;
+      this.refresh();
+    }
+  }
+  button(parent, label, title, action, cls = "") {
+    const b = node(parent, "button", label, cls);
+    b.type = "button";
+    b.title = title;
+    b.addEventListener("click", action);
+    return b;
+  }
+  numeric(parent, label, unit, min, max, step, handler) {
+    const input = node(parent, "input");
+    input.type = "number";
+    input.min = min;
+    input.max = max;
+    input.step = step;
+    input.required = true;
+    input.setAttribute("aria-label", label);
+    node(parent, "span", unit, "unit");
+    input.addEventListener("change", () => {
+      if (!input.checkValidity() || !Number.isFinite(input.valueAsNumber)) {
+        input.reportValidity();
+        input.value = input.dataset.server;
+        return;
+      }
+      handler(input.valueAsNumber);
+      input.blur();
+    });
+    input.addEventListener("blur", () => {
+      if (!this.pending && !input.checkValidity()) input.value = input.dataset.server;
+    });
+    return input;
+  }
+  updateInput(input, value) {
+    input.dataset.server = value;
+    if (this.shadowRoot.activeElement !== input || input.disabled) input.value = value;
+  }
+  createSection(entry) {
+    const root = node(this.content, "section");
+    const header = node(root, "header");
+    const heading = node(header, "div");
+    const title = node(heading, "h1", entry.name);
+    const status = node(heading, "p", "", "status");
+    const toolbar = node(root, "div", "", "toolbar");
+    const actions = node(toolbar, "div", "", "actions");
+    const start = this.button(actions, "Exécuter", "Démarrer ou reprendre toutes les bornes à l’arrêt", () => this.command(entry.id, "start"), "primary");
+    const stop = this.button(actions, "Stop", "Arrêter toutes les bornes sans perdre l’énergie délivrée", () => this.command(entry.id, "stop"), "stop");
+    const reset = this.button(actions, "Réarmer", "Réarmer le disjoncteur virtuel", () => this.command(entry.id, "reset_trip"));
+    const factor = node(toolbar, "div", "", "factor");
+    node(factor, "label", "Accélération du temps");
+    const time = this.numeric(factor, "Facteur multiplicateur du temps", "×", 0.1, 1000, "any",
+      value => this.command(entry.id, "time_factor", undefined, {time_factor: value}));
+    const factorHint = node(factor, "small");
+    const metrics = node(root, "div", "", "metrics");
+    const metric = (label) => {
+      const m = node(metrics, "div", "", "metric");
+      node(m, "div", label, "label");
+      return {box:m, value:node(m,"strong"), hint:node(m,"small")};
+    };
+    const active = metric("Bornes en charge");
+    const power = metric("Puissance totale");
+    const phases = {};
+    for (const phase of ["l1","l2","l3"]) phases[phase] = metric("Phase " + phase.toUpperCase());
+    const card = node(root, "div", "", "table-card");
+    const top = node(card, "div", "", "table-head");
+    node(top, "h2", "Bornes de recharge");
+    const legend = node(top, "div", "", "legend");
+    for (const [cls, label] of [["config", "Réglage à l’arrêt"], ["live", "Réglage en charge"], ["read", "Lecture seule"]]) {
+      const item = node(legend, "span");
+      node(item, "i", "", "swatch " + cls);
+      node(item, "span", label);
+    }
+    const scroll = node(card, "div", "", "scroll");
+    const table = node(scroll, "table");
+    table.setAttribute("aria-label", "Bornes de recharge du " + entry.name);
+    const thead = node(table, "thead");
+    const group = node(thead, "tr");
+    const column = (parent, label, cls, span = 1, rows = 1) => {
+      const th = node(parent, "th", label, cls);
+      th.colSpan = span; th.rowSpan = rows;
+      th.scope = span > 1 ? "colgroup" : "col";
+      return th;
+    };
+    column(group, "Borne", "", 1, 2);
+    column(group, "État", "", 1, 2);
+    column(group, "Configuration de la session", "config", 3);
+    column(group, "Pilotage", "live", 1);
+    column(group, "Mesures en direct", "", 2);
+    column(group, "Action", "", 1, 2);
+    const labels = node(thead, "tr");
+    column(labels, "Raccordement", "config");
+    column(labels, "Demande VE (A)", "config");
+    column(labels, "Énergie cible (kWh)", "config");
+    column(labels, "Consigne (A)", "live");
+    column(labels, "Réel (A) / kW");
+    column(labels, "Restant (kWh)");
+    const body = node(table, "tbody");
+    node(card, "div", "La configuration bleue est verrouillée pendant la charge et l’arrêt. La consigne verte agit en direct, dans les limites matérielles. Arrêter une borne conserve son énergie délivrée. Énergie (kWh) = puissance (kW) × temps réel (h) × facteur.", "note");
+    return {root, title, status, start, stop, reset, time, factorHint, active, power, phases, body, rows:new Map()};
+  }
+  createRow(section, entry, c) {
+    const row = node(section.body, "tr");
+    node(row, "td", c.name, "id");
+    const state = node(node(row, "td"), "span", "", "state");
+    const mode = node(node(row, "td", "", "config"), "select");
+    mode.setAttribute("aria-label", "Raccordement borne " + c.name);
+    for (const [value, label] of Object.entries(MODES)) {
+      const opt = node(mode, "option", label); opt.value = value;
+    }
+    mode.addEventListener("change", () => {
+      this.command(entry.id, "edit", c.id, {mode: mode.value}); mode.blur();
+    });
+    const edit = (key, value) => this.command(entry.id, "edit", c.id, {[key]:value});
+    const demand = this.numeric(node(row, "td", "", "config"), "Demande VE borne " + c.name + " (A)", "A", 0, 100, "any", v => edit("demand", v));
+    const target = this.numeric(node(row, "td", "", "config"), "Énergie cible borne " + c.name + " (kWh)", "kWh", .01, 500, "any", v => edit("target", v));
+    const liveCell = node(row, "td", "", "live");
+    const setpoint = this.numeric(liveCell, "Consigne borne " + c.name + " (A)", "A", 0, 100, "any", v => edit("setpoint", v));
+    const hardware = node(liveCell, "small", "", "unit");
+    hardware.style.display = "block";
+    const measured = node(row, "td", "", "measure");
+    const real = node(measured, "div");
+    const kw = node(measured, "small");
+    const energy = node(row, "td", "", "measure");
+    const remaining = node(energy, "div");
+    const progress = node(energy, "progress");
+    progress.setAttribute("aria-label", "Énergie délivrée borne " + c.name);
+    const action = this.button(node(row, "td", "", "cell-action"), "", "", () =>
+      this.command(entry.id, state.dataset.state === "charging" ? "stop" : "start", c.id));
+    return {row,state,mode,demand,target,setpoint,hardware,real,kw,remaining,progress,action};
+  }
+  render(entries) {
+    const ids = new Set(entries.map(e => e.id));
+    for (const [id, section] of this.sections) {
+      if (!ids.has(id)) {section.root.remove();this.sections.delete(id);}
+    }
+    for (const e of entries) {
+      let s = this.sections.get(e.id);
+      if (!s) {s = this.createSection(e);this.sections.set(e.id,s);}
+      s.title.textContent = e.name;
+      s.status.textContent = e.tripped ? "Disjoncteur virtuel déclenché" : e.rows.length + " bornes virtuelles · 230 V phase-neutre";
+      s.status.classList.toggle("tripped", e.tripped);
+      s.start.disabled = !e.rows.some(c => c.can_start) || e.rows.some(c => !c.configuration_locked && !c.can_start);
+      s.stop.disabled = !e.rows.some(c => c.can_stop);
+      s.reset.hidden = !e.tripped;
+      this.updateInput(s.time, e.time_factor);
+      s.factorHint.textContent = "1 min réelle = " + fmt(e.time_factor, 1) + " min simulées · énergie et fin de charge";
+      s.active.value.textContent = e.rows.filter(c => c.state === "charging").length + " / " + e.rows.length;
+      s.active.hint.textContent = e.rows.filter(c => c.state === "complete").length + " terminée(s)";
+      s.power.value.textContent = fmt(e.power_kw, 2) + " kW";
+      s.power.hint.textContent = "230 V × somme des courants";
+      for (const phase of ["l1","l2","l3"]) {
+        const m = s.phases[phase];
+        m.value.textContent = fmt(e.totals[phase]) + " A";
+        m.hint.textContent = "Limite : " + fmt(e.limits[phase],0) + " A";
+        m.box.classList.toggle("over", e.totals[phase] > e.limits[phase]);
+      }
+      const rowIds = new Set(e.rows.map(c => c.id));
+      for (const [id,r] of s.rows) if (!rowIds.has(id)) {r.row.remove();s.rows.delete(id);}
+      for (const c of e.rows) {
+        let r = s.rows.get(c.id);
+        if (!r) {r = this.createRow(s,e,c);s.rows.set(c.id,r);}
+        r.state.textContent = STATES[c.state] || c.state;
+        r.state.dataset.state = c.state;
+        for (const input of [r.mode,r.demand,r.target]) {
+          input.disabled = c.configuration_locked;
+          input.title = c.configuration_locked ? "Arrêter la borne pour modifier ce réglage" : "";
+        }
+        r.demand.min = c.hardware_min; r.demand.max = c.hardware_max;
+        r.setpoint.min = c.hardware_min; r.setpoint.max = c.hardware_max;
+        r.setpoint.disabled = c.state !== "charging";
+        r.setpoint.title = r.setpoint.disabled ? "Disponible pendant la charge" : "Intensité autorisée par la borne, également pilotable par le gestionnaire";
+        this.updateInput(r.mode,c.mode);
+        this.updateInput(r.demand,c.demand);
+        this.updateInput(r.target,c.target);
+        this.updateInput(r.setpoint,c.setpoint);
+        r.hardware.textContent = "Min–max : " + fmt(c.hardware_min,0) + "–" + fmt(c.hardware_max,0) + " A";
+        r.real.textContent = fmt(c.actual) + " A";
+        r.real.title = Object.entries(c.currents).map(([p,v]) => p.toUpperCase()+": "+fmt(v)+" A").join(" · ");
+        r.kw.textContent = fmt(c.power_kw,2) + " kW";
+        r.remaining.textContent = fmt(c.remaining,2) + " kWh";
+        r.progress.max = c.target; r.progress.value = c.delivered;
+        r.progress.title = fmt(c.delivered,2) + " kWh délivrés sur " + fmt(c.target,2) + " kWh";
+        r.action.textContent = c.state === "charging" ? "Arrêter" : c.state === "stopping" ? "Arrêt…" : c.state === "idle" && c.delivered > 0 ? "Reprendre" : "Démarrer";
+        r.action.title = c.state === "charging" ? "Arrêter uniquement cette borne (conserve l’énergie délivrée)" : "Démarrer ou reprendre uniquement cette borne";
+        r.action.disabled = !c.can_start && !c.can_stop;
+        r.action.classList.toggle("stop",c.can_stop);
+      }
+    }
+  }
+}
+if (!customElements.get("charging-station-simulator-panel")) {
+  customElements.define("charging-station-simulator-panel", Dashboard);
+}

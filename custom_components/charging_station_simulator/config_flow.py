@@ -5,6 +5,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import DOMAIN
+from .model import DEFAULT_TIME_FACTOR
 
 
 def _schema(values=None):
@@ -13,7 +14,7 @@ def _schema(values=None):
         vol.Required("name", default=d.get("name", "Parking simulé")): str,
         vol.Required("count", default=d.get("count", 10)):
             vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
-        vol.Required("time_factor", default=d.get("time_factor", 5)):
+        vol.Required("time_factor", default=d.get("time_factor", DEFAULT_TIME_FACTOR)):
             vol.All(vol.Coerce(float), vol.Range(min=0.1, max=1000)),
         vol.Required("trip_delay", default=d.get("trip_delay", 15)):
             vol.All(vol.Coerce(float), vol.Range(min=1, max=3600)),

@@ -6,7 +6,7 @@ Integration Home Assistant installable via HACS. **Aucun Zigbee, MQTT ni apparei
 
 1. HACS → Dépôts personnalisés → `https://github.com/Taryck/Charging-Station-Simulator` → catégorie **Intégration**.
 2. Installer, redémarrer Home Assistant, puis ajouter **Charging Station Simulator** depuis Paramètres → Appareils et services.
-3. Configurer le **nombre de bornes** (1–100, défaut 10), les seuils des 3 phases, le multiplicateur d'énergie (défaut ×5), le temps maximum de dépassement (défaut 15 s) et la graine aléatoire.
+3. Configurer le **nombre de bornes** (1–100, défaut 10), les seuils des 3 phases, le multiplicateur de temps (défaut ×10), le temps maximum de dépassement (défaut 15 s) et la graine aléatoire.
 
 ## Entités générées
 
@@ -45,7 +45,7 @@ Pour une configuration pilotage avec borne 01 : utiliser les capteurs `sensor.ev
 
 `python -m pip install pytest && python -m pytest -q tests`
 
-L’intégration et les tests unitaires ne remplacent pas une validation du chargement dans une véritable instance Home Assistant. Les paramètres actuels de simulation ne sont pas persistés après redémarrage : ils sont recréés à partir de la configuration de l'intégration.
+L’intégration et les tests unitaires ne remplacent pas une validation du chargement dans une véritable instance Home Assistant. Les sessions (configuration des bornes, consignes, état et énergie délivrée) sont sauvegardées périodiquement et lors du déchargement de l’intégration ; elles sont restaurées au redémarrage.
 ## Synchronisation automatique avec Pilotage recharge VE (v0.2.0)
 
 Installer **les deux intégrations** à jour sur la même instance Home Assistant :
@@ -90,10 +90,58 @@ Chaque borne possède une cible individuelle en kWh (`number.ev_sim_borne_XX_tar
 Each charger has its own target in kWh and its own hardware current minimum in A. Use `button.ev_sim_parking_randomize_targets` to regenerate targets between 5 and 40 kWh for idle chargers without restarting sessions. Near completion, current follows a two-stage taper in simulated time, with an initial fast drop and a slow tail. The external current setpoint is preserved; the hardware minimum remains enforced. Charging ends when the target energy is reached.
 
 
-## 0.3.0 — Sidebar dashboard (development)
+## 0.3.1 — Tableau de bord Simulation VE
 
-FR : panneau Simulation VE réservé aux administrateurs : démarrage/arrêt global ou individuel, demande VE distincte de la consigne, énergie demandée et restante modifiables. La synchronisation reste accessible dans les options.
+Ouvrir **Simulation VE** dans la barre latérale de Home Assistant (administrateur).
 
-EN: Admin sidebar with global and individual start/stop, separate EV demand and station limit, editable energy target and remaining energy. Synchronization remains in integration options.
+- Le tableau regroupe les réglages de la session, le pilotage et les mesures en direct.
+- **Réglages à l’arrêt (bleu)** : raccordement triphasé (L1+L2+L3) ou monophasé
+  (L1, L2 ou L3), demande VE en A et énergie cible en kWh. Champs verrouillés
+  pendant la charge et la rampe d’arrêt, côté interface et côté serveur.
+  Une cible modifiée sur une session interrompue doit dépasser l’énergie déjà
+  délivrée ; une modification après une charge terminée prépare une nouvelle session.
+- **Réglage en charge (vert)** : consigne de courant de la borne (A), acceptée
+  uniquement dans les limites matérielles indiquées. Le courant réel évolue
+  progressivement vers le minimum entre la demande VE, la consigne et le profil
+  de fin de charge. Le gestionnaire peut également piloter cette consigne.
+- **Lecture seule** : état, courant réel (A, valeur de référence par phase),
+  puissance électrique mesurée (kW), énergie restante (kWh), progression.
+  Survoler le courant réel pour voir les trois intensités simulées.
+- Le résumé indique le nombre de bornes en charge, la puissance totale et les
+  courants et limites par phase ; un dépassement apparaît en rouge.
+- **Exécuter / Stop** démarrent (ou reprennent) / arrêtent toutes les bornes.
+  L’action **Démarrer / Arrêter / Reprendre** d’une ligne agit uniquement sur
+  cette borne. L’arrêt prend 2 secondes réelles, conserve l’énergie délivrée
+  et la consigne réduite ; la reprise continue cette session. Une nouvelle
+  session après achèvement repart de zéro.
+- Le facteur de temps est visible et modifiable même en charge (de ×0,1 à ×1000,
+  défaut ×10 sur les nouvelles installations). Une configuration existante
+  conserve son facteur précédent. Le réglage du dashboard est sauvegardé ;
+  une modification explicite du facteur dans les options de l'intégration
+  prend priorité. Il accélère l'énergie et le profil de fin de charge,
+  pas la rampe de courant ni le délai du disjoncteur.
+- Le bouton Réarmer apparaît si la coupure virtuelle est déclenchée.
+  Les actions du tableau sont sauvegardées immédiatement et le reste de la
+  télémétrie toutes les cinq secondes.
 
-Validation Home Assistant réelle encore nécessaire / Real Home Assistant validation still required.
+Puissance et énergie :
+
+```
+P (kW) = 230 × (I_L1 + I_L2 + I_L3) / 1000
+ΔE (kWh) = P (kW) × Δt réel (h) × facteur temps
+```
+
+En monophasé, seules les intensités de la phase sélectionnée sont non nulles.
+À ×10, 1 minute réelle représente 10 minutes simulées.
+
+La synchronisation avec Pilotage recharge VE reste accessible dans les options.
+Aucun équipement physique n'est modifié.
+
+EN: Structured sidebar for virtual chargers, mono/three-phase configuration,
+live station current control, energy and power telemetry, global and per-charger
+start/stop/resume, and a persisted live time multiplier (default ×10 for new
+installations). Existing configurations are preserved.
+
+Tests de non-régression : `tests/test_dashboard_model.py` (contrat de commande,
+restrictions, phases, énergie et reprise) et `tests/test_dashboard_frontend.cjs`
+(interface testée avec un WebSocket simulé).
