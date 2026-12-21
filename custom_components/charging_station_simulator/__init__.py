@@ -28,6 +28,7 @@ class SimulationRuntime:
             limits={p: float(config[f"limit_{p}"]) for p in ("l1", "l2", "l3")},
             trip_delay=float(config["trip_delay"]), seed=int(config["seed"]),
         )
+        self.configured_multiplier = self.parking.multiplier
         self.store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_sessions")
         self.task: asyncio.Task | None = None
         self.scenario = "balanced"
@@ -36,6 +37,8 @@ class SimulationRuntime:
     def session_data(self):
         return {
             "chargers": [asdict(c) for c in self.parking.chargers],
+            "multiplier": self.parking.multiplier,
+            "configured_multiplier": self.configured_multiplier,
             "tripped": self.parking.tripped,
             "overload_elapsed": self.parking.overload_elapsed,
             "elapsed": self.parking.elapsed,
@@ -46,6 +49,13 @@ class SimulationRuntime:
         saved = await self.store.async_load()
         if not saved:
             return
+        # Explicit changes in the integration options take precedence over a
+        # previously saved dashboard override. Old session files remain valid.
+        if saved.get("configured_multiplier") == self.configured_multiplier:
+            try:
+                self.parking.set_multiplier(float(saved["multiplier"]))
+            except (KeyError, TypeError, ValueError):
+                pass
         allowed = {f.name for f in fields(Charger)}
         for row in saved.get("chargers", []):
             index = row.get("index")

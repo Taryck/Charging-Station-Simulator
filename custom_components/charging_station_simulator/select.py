@@ -43,9 +43,10 @@ class ChargerMode(SimEntity, SelectEntity):
         return self.charger.mode
 
     async def async_select_option(self, option):
-        if self.charger.state in ("charging", "stopping"):
-            raise HomeAssistantError("Mode is locked during a charge session")
-        self.charger.mode = option
+        try:
+            self.charger.configure(mode=option)
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
         self.runtime.update()
 
 

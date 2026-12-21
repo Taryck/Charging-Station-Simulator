@@ -31,12 +31,11 @@ class ChargerNumber(SimEntity, NumberEntity):
         if self.field == "setpoint":
             if not c.set_current(value):
                 raise HomeAssistantError("Charger rejected setpoint outside hardware limits")
-        elif self.field == "starting_current":
-            if c.state in ("charging", "stopping"):
-                raise HomeAssistantError("Starting current is immutable during a session")
-            if not c.hardware_min <= value <= c.hardware_max:
-                raise HomeAssistantError("Starting current outside hardware limits")
-            c.starting_current = value
+        elif self.field in ("starting_current", "target_kwh"):
+            try:
+                c.configure(**{"demand" if self.field == "starting_current" else "target": value})
+            except ValueError as err:
+                raise HomeAssistantError(str(err)) from err
         elif self.field in ("hardware_min", "hardware_max"):
             if c.state in ("charging", "stopping"):
                 raise HomeAssistantError("Hardware limits are locked during a session")
@@ -45,10 +44,6 @@ class ChargerNumber(SimEntity, NumberEntity):
             if self.field == "hardware_max" and value < c.hardware_min:
                 raise HomeAssistantError("Maximum lower than minimum")
             setattr(c, self.field, value)
-        elif self.field == "target_kwh":
-            if c.state in ("charging", "stopping"):
-                raise HomeAssistantError("Target energy is locked during a session")
-            c.target_kwh = value
         self.runtime.update()
 
 
