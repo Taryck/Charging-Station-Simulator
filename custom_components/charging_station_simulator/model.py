@@ -1,4 +1,4 @@
-"""Dependency-free EV parking simulator. The grid has no non-charger loads."""
+"""Dependency-free EV parking simulator with optional measured background load."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -8,6 +8,8 @@ import random
 PHASES = ("l1", "l2", "l3")
 MODES = ("tri", "l1", "l2", "l3")
 DEFAULT_TIME_FACTOR = 10.0
+RANDOM_DEMANDS = (8, 16, 24, 32, 40, 48)
+RANDOM_PHASES = ("tri", "tri", "tri", "l1", "l2", "l3")
 TAPER_DURATION_S = 20 * 60  # Simulated seconds, scaled by Parking.multiplier
 
 
@@ -183,6 +185,8 @@ class Parking:
     tripped: bool = False
     elapsed: float = 0.0
     rng: random.Random = field(init=False, repr=False)
+    # None means a configured background measurement is unavailable.
+    base_currents: dict[str, float | None] = field(default_factory=lambda: dict.fromkeys(PHASES, 0.0))
 
     def __post_init__(self):
         if not 1 <= self.count <= 100:
@@ -197,13 +201,21 @@ class Parking:
             raise ValueError("Facteur temps : 0,1 à 1000.")
         self.multiplier = float(value)
 
-    def totals(self) -> dict[str, float]:
+    def simulated_totals(self) -> dict[str, float]:
+        """Only the virtual chargers; their energy calculation is unchanged."""
         currents = [c.current() for c in self.chargers]
         return {p: round(sum(x[p] for x in currents), 3) for p in PHASES}
 
-    def excess(self) -> dict[str, float]:
+    def totals(self) -> dict[str, float | None]:
+        """Virtual grid meter = measured background + simulated chargers."""
+        simulated = self.simulated_totals()
+        return {p: round(self.base_currents[p] + simulated[p], 3)
+                if self.base_currents[p] is not None else None for p in PHASES}
+
+    def excess(self) -> dict[str, float | None]:
         totals = self.totals()
-        return {p: round(max(0.0, totals[p] - self.limits[p]), 3) for p in PHASES}
+        return {p: round(max(0.0, totals[p] - self.limits[p]), 3)
+                if totals[p] is not None else None for p in PHASES}
 
     def tick(self, dt: float) -> None:
         """Advance real-time physics by dt; only energy is accelerated."""
@@ -216,7 +228,9 @@ class Parking:
             return
         for c in self.chargers:
             c.tick(dt, self.multiplier, self.rng)
-        if any(x > 0 for x in self.excess().values()):
+        # An unknown measurement can neither prove a safe zero nor trigger a
+        # virtual trip by itself. A known overload on another phase still counts.
+        if any(x is not None and x > 0 for x in self.excess().values()):
             self.overload_elapsed += dt
             if self.overload_elapsed >= self.trip_delay:
                 self.tripped = True
@@ -228,6 +242,38 @@ class Parking:
     def reset_trip(self) -> None:
         self.tripped = False
         self.overload_elapsed = 0.0
+
+    def random_parking(self, count: int, rng=None) -> None:
+        """Replace all sessions with independent stopped, credible profiles.
+
+        Shuffle batches of six to guarantee 3 triphasic and 1 of each mono
+        phase per full batch, and sample the partial batch without bias.
+        Nominal charging duration is 1–4 hours, bounded by 5–120 kWh.
+        """
+        if type(count) is not int or not 1 <= count <= 100:
+            raise ValueError("Nombre de bornes : 1 à 100.")
+        if any(c.configuration_locked for c in self.chargers):
+            raise ValueError("Arrêter toutes les bornes avant de générer un parking.")
+        rng = rng if rng is not None else random.SystemRandom()
+        modes = []
+        while len(modes) < count:
+            modes.extend(rng.sample(RANDOM_PHASES, min(6, count - len(modes))))
+        rng.shuffle(modes)
+        chargers = []
+        for index, mode in enumerate(modes, 1):
+            demand = rng.choice(RANDOM_DEMANDS)
+            power_kw = 230 * demand * (3 if mode == "tri" else 1) / 1000
+            minimum = math.ceil(min(120, max(5, power_kw)))
+            maximum = math.floor(min(120, max(5, 4 * power_kw)))
+            chargers.append(Charger(
+                index=index, mode=mode, starting_current=demand, setpoint=demand,
+                hardware_max=max(32, demand),
+                target_kwh=rng.randint(minimum, maximum),
+            ))
+        self.chargers = chargers
+        self.count = count
+        # The grid, real-current cache, limits, time factor and virtual breaker
+        # are not replaced. The breaker is reset only by the explicit button.
 
     def randomize_targets(self, *, minimum_kwh: float = 5, maximum_kwh: float = 40) -> None:
         """Generate per-charger energy requests without touching active sessions."""

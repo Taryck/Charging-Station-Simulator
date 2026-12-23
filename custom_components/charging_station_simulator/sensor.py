@@ -25,6 +25,20 @@ class CurrentSensor(SimEntity, SensorEntity):
             return self.runtime.parking.totals()[self.phase]
         return self.charger.current()[self.phase]
 
+    @property
+    def available(self):
+        return self.charger is not None or self.native_value is not None
+
+    @property
+    def extra_state_attributes(self):
+        if self.charger is not None:
+            return None
+        parking = self.runtime.parking
+        return {"source_entity": self.runtime.real_sources[self.phase],
+                "real_current_a": parking.base_currents[self.phase],
+                "source_status": self.runtime.source_status[self.phase],
+                "simulated_current_a": parking.simulated_totals()[self.phase]}
+
 
 class EnergySensor(SimEntity, SensorEntity):
     _attr_native_unit_of_measurement = "kWh"
@@ -80,6 +94,10 @@ class ParkingStatus(SimEntity, SensorEntity):
         return {"chargers": p.count, "time_factor": p.multiplier,
                 "trip_delay_s": p.trip_delay, "overload_elapsed_s": round(p.overload_elapsed, 2),
                 "limits_a": p.limits.copy(), "totals_a": p.totals(),
+                "real_currents_a": p.base_currents.copy(),
+                "simulated_currents_a": p.simulated_totals(),
+                "source_entities": self.runtime.real_sources.copy(),
+                "source_status": self.runtime.source_status.copy(),
                 "excess_a": p.excess(), "elapsed_real_s": round(p.elapsed, 1)}
 
 

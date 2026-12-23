@@ -1,9 +1,12 @@
 const DOMAIN = "charging_station_simulator";
+const VERSION = "0.4.0";
+const CONFIG_URL = "/config/integrations/integration/charging_station_simulator";
 const STATES = {idle: "À l’arrêt", charging: "En charge", stopping: "Arrêt en cours", complete: "Terminée"};
 const MODES = {tri: "Triphasé", l1: "Mono · L1", l2: "Mono · L2", l3: "Mono · L3"};
-const fmt = (n, digits = 1) => new Intl.NumberFormat("fr-FR", {
+const fmt = (n, digits = 1) => Number.isFinite(n) ? new Intl.NumberFormat("fr-FR", {
   minimumFractionDigits: digits, maximumFractionDigits: digits
-}).format(n);
+}).format(n) : "—";
+const amps = n => Number.isFinite(n) ? fmt(n) + " A" : "Indisponible";
 const styles = `
 :host {
   display:block; min-height:100%; box-sizing:border-box;
@@ -29,6 +32,8 @@ section {margin-bottom:24px}
 button,input,select {font:inherit;color:inherit}
 button {border:1px solid var(--line);background:var(--card);border-radius:7px;padding:8px 12px;cursor:pointer;font-weight:600;white-space:nowrap;line-height:1.2}
 button:hover:not(:disabled) {border-color:var(--accent)}
+.settings-link {text-decoration:none;color:var(--accent);border:1px solid var(--line);border-radius:7px;padding:8px 12px;background:var(--card);font-weight:600}
+.version {font-size:12px;color:var(--muted);font-weight:400;margin-left:8px}
 button.primary {background:var(--accent);border-color:var(--accent);color:var(--text-primary-color,#fff)}
 button.stop {color:var(--error-color,#b44141)}
 button:disabled {opacity:.45;cursor:not-allowed}
@@ -38,10 +43,17 @@ button:focus-visible,input:focus-visible,select:focus-visible {outline:2px solid
 .metric:last-child {border-right:none}
 .metric .label {color:var(--muted);font-size:12px}
 .metric strong {display:block;font-size:21px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
-.metric small {color:var(--muted);font-size:11px}
+.metric small {color:var(--muted);font-size:11px;display:block}
+.phase-source {overflow-wrap:anywhere;border-top:1px solid var(--line);padding-top:5px;margin-top:5px}
+.metric.retained .phase-real {color:var(--warning-color,#bf750b);font-weight:600}
+.metric.unavailable strong {font-size:15px;color:var(--warning-color,#bf750b);white-space:normal}
 .metric.over strong {color:var(--error-color,#b44141)}
 .table-card {overflow:hidden}
 .table-head {display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:14px 16px;border-bottom:1px solid var(--line)}
+.random-tools {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.random-tools label {font-size:12px;color:var(--muted)}
+.random-tools input {width:64px}
+.random-tools button {border-color:var(--accent);color:var(--accent)}
 .legend {font-size:12px;color:var(--muted);gap:12px}
 .legend span {display:flex;align-items:center;gap:5px}
 .swatch {height:13px;width:13px;border-radius:4px;display:inline-block;border:1px solid var(--line)}
@@ -108,6 +120,7 @@ class Dashboard extends HTMLElement {
     this.sections = new Map();
     this.pending = false;
     this.generation = 0;
+    this.awaitingSnapshot = true;
   }
   set hass(value) {
     this._hass = value;
@@ -115,6 +128,7 @@ class Dashboard extends HTMLElement {
   }
   connectedCallback() {
     if (this.timer) return;
+    if (this.awaitingSnapshot) this.message.textContent = "Chargement du parking simulé…";
     this.timer = setInterval(() => this.refresh(), 1500);
     this.refresh();
   }
@@ -130,8 +144,14 @@ class Dashboard extends HTMLElement {
       const data = await this._hass.callWS({type: DOMAIN + "/dashboard"});
       if (generation !== this.generation) return;
       this.render(data);
+      if (this.awaitingSnapshot || this.refreshError) {
+        this.awaitingSnapshot = false;
+        this.refreshError = false;
+        this.message.textContent = "";
+      }
     } catch (error) {
-      this.message.textContent = error.message || String(error);
+      this.refreshError = true;
+      this.message.textContent = error?.message || String(error);
     } finally {
       this.fetching = false;
       if (generation !== this.generation && !this.pending) this.refresh();
@@ -194,6 +214,10 @@ class Dashboard extends HTMLElement {
     const heading = node(header, "div");
     const title = node(heading, "h1", entry.name);
     const status = node(heading, "p", "", "status");
+    const headerActions = node(header,"div","","actions");
+    node(headerActions,"small","v"+VERSION,"version");
+    const settings = node(headerActions,"a","Paramétrage","settings-link");
+    settings.href = CONFIG_URL;
     const toolbar = node(root, "div", "", "toolbar");
     const actions = node(toolbar, "div", "", "actions");
     const start = this.button(actions, "Exécuter", "Démarrer ou reprendre toutes les bornes à l’arrêt", () => this.command(entry.id, "start"), "primary");
@@ -211,12 +235,32 @@ class Dashboard extends HTMLElement {
       return {box:m, value:node(m,"strong"), hint:node(m,"small")};
     };
     const active = metric("Bornes en charge");
-    const power = metric("Puissance totale");
+    const power = metric("Puissance simulée");
     const phases = {};
-    for (const phase of ["l1","l2","l3"]) phases[phase] = metric("Phase " + phase.toUpperCase());
+    for (const phase of ["l1","l2","l3"]) {
+      const m = metric("Phase " + phase.toUpperCase() + " · total");
+      m.box.dataset.phase = phase;
+      m.real = node(m.box, "small", "", "phase-real");
+      m.simulated = node(m.box, "small", "", "phase-simulated");
+      m.source = node(m.box, "small", "", "phase-source");
+      phases[phase] = m;
+    }
     const card = node(root, "div", "", "table-card");
     const top = node(card, "div", "", "table-head");
-    node(top, "h2", "Bornes de recharge");
+    const stationHeading = node(top, "div", "", "random-tools");
+    node(stationHeading, "h2", "Bornes de recharge");
+    const countLabel = node(stationHeading, "label", "Quantité");
+    const count = node(countLabel, "input");
+    count.type = "number"; count.min = "1"; count.max = "100"; count.step = "1";
+    count.required = true; count.value = entry.rows.length;
+    count.setAttribute("aria-label", "Quantité de bornes aléatoires");
+    const random = this.button(stationHeading, "Random", "Remplacer toutes les bornes par des profils aléatoires", () => {
+      if (!count.reportValidity()) return;
+      const n = count.valueAsNumber;
+      if (!Number.isInteger(n)) return;
+      if (!window.confirm("Remplacer toutes les bornes et effacer leurs sessions ? " + n + " nouvelles bornes seront créées à l’arrêt. Le gestionnaire simulé sera actualisé s’il est déjà raccordé.")) return;
+      this.command(entry.id, "random_parking", undefined, {count:n});
+    });
     const legend = node(top, "div", "", "legend");
     for (const [cls, label] of [["config", "Réglage à l’arrêt"], ["live", "Réglage en charge"], ["read", "Lecture seule"]]) {
       const item = node(legend, "span");
@@ -249,7 +293,7 @@ class Dashboard extends HTMLElement {
     column(labels, "Restant (kWh)");
     const body = node(table, "tbody");
     node(card, "div", "La configuration bleue est verrouillée pendant la charge et l’arrêt. La consigne verte agit en direct, dans les limites matérielles. Arrêter une borne conserve son énergie délivrée. Énergie (kWh) = puissance (kW) × temps réel (h) × facteur.", "note");
-    return {root, title, status, start, stop, reset, time, factorHint, active, power, phases, body, rows:new Map()};
+    return {root, title, status, start, stop, reset, time, factorHint, active, power, phases, body, count, random, serverCount:entry.rows.length, rows:new Map()};
   }
   createRow(section, entry, c) {
     const row = node(section.body, "tr");
@@ -295,17 +339,35 @@ class Dashboard extends HTMLElement {
       s.start.disabled = !e.rows.some(c => c.can_start) || e.rows.some(c => !c.configuration_locked && !c.can_start);
       s.stop.disabled = !e.rows.some(c => c.can_stop);
       s.reset.hidden = !e.tripped;
+      const running = e.rows.some(c => c.configuration_locked);
+      s.count.disabled = running;
+      s.random.disabled = running;
+      s.random.title = running ? "Arrêter toutes les bornes avant de générer un parking" : "Remplacer le parking par des bornes aléatoires à l’arrêt";
+      if (s.serverCount !== e.rows.length) {
+        s.serverCount = e.rows.length;
+        s.count.value = e.rows.length;
+      }
       this.updateInput(s.time, e.time_factor);
       s.factorHint.textContent = "1 min réelle = " + fmt(e.time_factor, 1) + " min simulées · énergie et fin de charge";
       s.active.value.textContent = e.rows.filter(c => c.state === "charging").length + " / " + e.rows.length;
       s.active.hint.textContent = e.rows.filter(c => c.state === "complete").length + " terminée(s)";
       s.power.value.textContent = fmt(e.power_kw, 2) + " kW";
-      s.power.hint.textContent = "230 V × somme des courants";
+      s.power.hint.textContent = "Bornes virtuelles uniquement · 230 V";
       for (const phase of ["l1","l2","l3"]) {
         const m = s.phases[phase];
-        m.value.textContent = fmt(e.totals[phase]) + " A";
+        const total = e.totals[phase];
+        m.value.textContent = amps(total);
         m.hint.textContent = "Limite : " + fmt(e.limits[phase],0) + " A";
-        m.box.classList.toggle("over", e.totals[phase] > e.limits[phase]);
+        const sourceStatus = e.source_status[phase];
+        m.real.textContent = "Réel : " + amps(e.real_currents[phase]) +
+          (sourceStatus === "retained" ? " · dernière valeur" : sourceStatus === "missing" ? " · aucune mesure reçue" : "");
+        m.real.title = sourceStatus === "retained" ? "Source indisponible : dernière mesure valide conservée" : "";
+        m.box.classList.toggle("retained", sourceStatus === "retained");
+        m.simulated.textContent = "Simulé : " + amps(e.simulated_currents[phase]);
+        m.source.textContent = e.source_entities[phase] || "Sans capteur réel";
+        m.source.title = m.source.textContent;
+        m.box.classList.toggle("over", Number.isFinite(total) && total > e.limits[phase]);
+        m.box.classList.toggle("unavailable", !Number.isFinite(total));
       }
       const rowIds = new Set(e.rows.map(c => c.id));
       for (const [id,r] of s.rows) if (!rowIds.has(id)) {r.row.remove();s.rows.delete(id);}

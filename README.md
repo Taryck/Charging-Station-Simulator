@@ -1,16 +1,123 @@
 # Charging Station Simulator / Simulateur de bornes de recharge
 
-Integration Home Assistant installable via HACS. **Aucun Zigbee, MQTT ni appareil réel n'est utilisé.** Le parking simulé consomme **uniquement** le courant des bornes virtuelles.
+Integration Home Assistant installable via HACS. **Aucune commande n'est envoyée à un appareil physique.** Depuis la version 0.4.0, les courants de capteurs réels peuvent être lus et additionnés à la consommation des bornes virtuelles.
 
 ## Installation
 
 1. HACS → Dépôts personnalisés → `https://github.com/Taryck/Charging-Station-Simulator` → catégorie **Intégration**.
 2. Installer, redémarrer Home Assistant, puis ajouter **Charging Station Simulator** depuis Paramètres → Appareils et services.
-3. Configurer le **nombre de bornes** (1–100, défaut 10), les seuils des 3 phases, le multiplicateur de temps (défaut ×10), le temps maximum de dépassement (défaut 15 s) et la graine aléatoire.
+3. Configurer le **nombre de bornes** (1–100, défaut 10), les seuils des 3 phases, le multiplicateur de temps (défaut ×10), le temps maximum de dépassement (défaut 15 s) la graine aléatoire et, facultativement, un capteur de courant réel par phase.
+
+
+## 0.4.0 — Courant réel + bornes simulées
+
+Dans **Simulation VE → Paramétrage** (ou **Paramètres → Appareils et services →
+Charging Station Simulator → Configurer → Paramètres**), sélectionner un
+capteur de courant réel facultatif pour chaque phase. Les choix sont également
+disponibles lors de la création du parking.
+
+Exemple de configuration avec des capteurs LiXee (adapter leurs identifiants
+à votre installation) :
+
+| Phase | Capteur source (exemple) | Courant réel | Bornes simulées | Total transmis au pilotage |
+| --- | --- | ---: | ---: | ---: |
+| L1 | `sensor.lixee_irms1` | 12 A | 16 A | 28 A |
+| L2 | `sensor.lixee_irms2` | 10 A | 0 A | 10 A |
+| L3 | `sensor.lixee_irms3` | 8 A | 16 A | 24 A |
+
+- Le tableau de bord affiche séparément **Réel**, **Simulé** et **Total**, ainsi
+  que la source choisie et la limite de chaque phase.
+- Avec les bornes arrêtées, le total correspond au courant réel (une fois la
+  rampe d'arrêt terminée).
+- Les mesures sont relues à chaque mise à jour du simulateur (environ
+  toutes les 0,5 s). Les unités A, mA et kA sont acceptées et converties en A.
+- Laisser un champ vide revient à ne pas ajouter de courant réel sur cette
+  phase. Lorsqu'un capteur configuré devient absent, indisponible, non
+  numérique, négatif ou présente une unité incompatible, **la dernière
+  mesure valide est conservée**. Le courant total continue d'évoluer avec les
+  bornes simulées. L'état `source_status` (`live`, `retained`, `missing`,
+  `none`) indique la qualité de la source, et la dernière valeur est signalée
+  visuellement. La mesure est actualisée dès que le capteur redevient valide.
+  Si aucune mesure valide n'a jamais été reçue et qu'aucune valeur n'a été
+  sauvegardée pour ce capteur, le total reste indisponible jusqu'à la
+  première lecture valide (ne pas inventer de courant).
+- Les sources sont uniquement lues. Ne pas sélectionner un capteur du
+  simulateur (ce choix est refusé), ni un capteur template qui réutilise
+  son courant total : cela créerait une boucle de mesure.
+- Les trois capteurs `sensor.ev_sim_total_l1/l2/l3` conservent leurs identifiants
+  et restent les entrées générales de **Pilotage recharge VE**. Si les deux
+  intégrations sont déjà synchronisées, aucune nouvelle synchronisation
+  n'est nécessaire pour cette fonctionnalité. Sinon, utiliser la
+  synchronisation décrite plus bas.
+- Le seuil et le disjoncteur virtuels tiennent compte du courant combiné ;
+  les seuils de simulation et du gestionnaire doivent être cohérents.
+  La puissance (kW), l'énergie (kWh) et le facteur temps ne concernent que
+  les bornes fictives, jamais la consommation réelle.
+- Modifier les sources recharge la configuration et conserve les sessions
+  simulées en cours. La dernière mesure valide est sauvegardée toutes les
+  cinq secondes ainsi qu'au déchargement. Après un redémarrage, la valeur
+  sauvegardée est utilisée si la source est toujours indisponible et si
+  l'identifiant du capteur est inchangé. Une lecture valide a toujours la
+  priorité sur le cache.
+
+Les tests couvrent les conversions d'unités, les mesures indisponibles,
+les sommes par phase et l'interaction avec le coupe-circuit virtuel.
+Le test `tests/ha_smoke.py` lance une instance locale Home Assistant
+temporaire avec Pilotage recharge VE 0.5.2 : création et configuration,
+synchronisation, variation de la charge réelle, correction automatique
+par le gestionnaire, conservation des dernières valeurs pendant une
+indisponibilité et après rechargement, changement de source, génération
+aléatoire du parking et réconciliation du gestionnaire, sans appareil physique. Pour le reproduire, utiliser
+Python 3.13 et les dépendances épinglées dans le workflow GitHub Actions,
+puis lancer `PILOTAGE_RECHARGE_VE_PATH=/chemin/vers/Pilotage-recharge-ve python tests/ha_smoke.py`.
+
+
+### Générer un nouveau parking — Random
+
+À côté de **Bornes de recharge**, saisir une quantité de **1 à 100** et cliquer
+sur **Random**. Cette action est disponible lorsque toutes les bornes sont
+arrêtées (y compris la fin de la rampe d'arrêt). Après confirmation, elle
+efface les anciennes sessions et crée exactement la quantité demandée,
+avec les nouvelles bornes **à l'arrêt**. Utiliser **Exécuter** pour les
+faire consommer.
+
+- Raccordement : chaque groupe de six profils contient trois triphasés
+  et un monophasé sur chacune des phases L1, L2 et L3. Les profils sont
+  mélangés ; les derniers profils, si la quantité n'est pas multiple de
+  six, sont tirés sans remise dans un nouveau groupe.
+- Demande VE : tirage parmi 8, 16, 24, 32, 40 et 48 A, avec un maximum
+  matériel d'au moins 32 A et au moins égal à la demande.
+- Énergie cible : nombre entier de kWh entre 5 et 120, selon une durée
+  de charge nominale d'environ 1 à 4 heures à la puissance du profil.
+  La puissance nominale est calculée par `230 × demande (A) × nombre de phases / 1000`.
+  La plage est ramenée à 5–120 kWh.
+
+| Raccordement | Demande | Puissance nominale | Plage d'énergie aléatoire |
+| --- | ---: | ---: | ---: |
+| Monophasé | 8 A | 1,84 kW | 5–7 kWh |
+| Monophasé | 32 A | 7,36 kW | 8–29 kWh |
+| Triphasé | 16 A | 11,04 kW | 12–44 kWh |
+| Triphasé | 48 A | 33,12 kW | 34–120 kWh |
+
+Ces valeurs élevées sont des profils de simulation, non des recommandations
+d'installation électrique. Le compteur, les limites, le facteur temps et les
+sources réelles sont conservés. Une coupure virtuelle déjà déclenchée reste
+à réarmer explicitement.
+
+Le nombre de bornes et leurs nouvelles configurations sont sauvegardés.
+Les entités virtuelles excédentaires sont retirées, tandis que les identifiants
+des positions réutilisées et les trois compteurs généraux restent stables.
+Si le parking est déjà raccordé à Pilotage recharge VE, les bornes importées
+de **ce parking simulé** sont remplacées automatiquement : aucune ancienne
+session de régulation n'est réutilisée. Les autres installations, les bornes
+ajoutées manuellement et le paramétrage du gestionnaire (limites, sources et
+temporisations) sont conservés. Le contrôleur lié est temporairement déchargé
+puis redémarré s'il était chargé. Aucune nouvelle installation du gestionnaire
+n'est créée automatiquement si le parking n'est pas encore raccordé.
 
 ## Entités générées
 
-- `sensor.ev_sim_total_l1`, `sensor.ev_sim_total_l2`, `sensor.ev_sim_total_l3` : courant général, **somme des bornes**.
+- `sensor.ev_sim_total_l1`, `sensor.ev_sim_total_l2`, `sensor.ev_sim_total_l3` : courant général **réel + simulé**, en A ; les attributs `source_entity`, `real_current_a`, `source_status`, `simulated_current_a` détaillent le calcul.
 - Par borne, exemple 01 : `sensor.ev_sim_borne_01_l1/l2/l3`, `sensor.ev_sim_borne_01_energy`, `sensor.ev_sim_borne_01_status`.
 - `number.ev_sim_borne_01_setpoint` : consigne envoyée par le module de pilotage.
 - `number.ev_sim_borne_01_starting_current` : intensité de départ **non modifiable pendant une session**.
@@ -25,27 +132,27 @@ Les identifiants d'entités peuvent recevoir un suffixe si déjà utilisés sur 
 
 ## Fonctionnement
 
-- Pour chaque phase, `total = somme des courants effectivement mesurés de toutes les bornes`, **sans consommation domestique ajoutée**.
+- Pour chaque phase, `total = courant réel mesuré + somme des courants des bornes virtuelles`. Sans capteur réel choisi, le comportement précédent est conservé.
 - Les bornes sont toutes triphasées capables de fonctionner en `tri` ou en monophasé sur `l1`, `l2` ou `l3`.
 - Pour une borne triphasée, chaque phase reçoit un bruit indépendant de ±0,2 A, les valeurs restent liées à la consigne.
 - Le courant physique monte/descend de **1 à 2 A/s** en temps réel après changement de consigne, même avec un multiplicateur d'énergie ×20.
 - La commande d'arrêt ramène le courant à 0 A en **2 secondes réelles**. À la fin de la quantité d'énergie demandée, la borne s'arrête aussi.
 - L'énergie cumulée est calculée à 230 V phase-neutre et avec le multiplicateur de temps : `dE (kWh) = 230 × Σ(Iphase) × secondes_reelles × multiplicateur / 3600000`.
 - La borne **refuse** une nouvelle consigne inférieure à son minimum matériel ou supérieure à son maximum matériel, qui peuvent être différents des paramètres dans le module de pilotage.
-- Le compteur virtuel suit les bornes et observe la durée du dépassement continu. Au-delà du délai configuré, un coupe-circuit **virtuel** s'ouvre et les recharges s'arrêtent. Réarmement manuel via `button.ev_sim_parking_reset_trip`.
+- Le compteur virtuel suit le courant réel augmenté de celui des bornes et observe la durée du dépassement continu sur les phases dont la mesure est connue. Au-delà du délai configuré, un coupe-circuit **virtuel** s'ouvre et les recharges s'arrêtent. Réarmement manuel via `button.ev_sim_parking_reset_trip`.
 - Le courant de départ d'une session est conservé à part de la consigne courante. Il n'est pas écrasé par les baisses et hausses demandées par le pilotage.
 
 ## Scénarios
 
 Choisir `balanced`, `mono_mix`, `overload_two_phases`, `wrong_minimum`, `short_sessions` ou `random`, puis presser **Load Scenario**. Les scénarios ne sont chargés que lorsque toutes les sessions sont terminées ou arrêtées. Le fichier `scenarios/examples.json` documente les cas.
 
-Pour une configuration pilotage avec borne 01 : utiliser les capteurs `sensor.ev_sim_borne_01_l1/l2/l3`, la consigne `number.ev_sim_borne_01_setpoint`, et la commande `select.ev_sim_borne_01_command`, démarrage `Charging`, arrêt `Stopped`. Les courants généraux sont `sensor.ev_sim_total_l1/l2/l3`. **Aucun capteur LiXee physique ne doit être choisi dans la configuration de test.**
+Pour une configuration pilotage avec borne 01 : utiliser les capteurs `sensor.ev_sim_borne_01_l1/l2/l3`, la consigne `number.ev_sim_borne_01_setpoint`, et la commande `select.ev_sim_borne_01_command`, démarrage `Charging`, arrêt `Stopped`. Les courants généraux sont `sensor.ev_sim_total_l1/l2/l3`. **Les capteurs LiXee physiques sont à sélectionner dans les paramètres du simulateur**, et non à la place des courants généraux virtuels dans la configuration de test du gestionnaire.
 
 ## Tests
 
 `python -m pip install pytest && python -m pytest -q tests`
 
-L’intégration et les tests unitaires ne remplacent pas une validation du chargement dans une véritable instance Home Assistant. Les sessions (configuration des bornes, consignes, état et énergie délivrée) sont sauvegardées périodiquement et lors du déchargement de l’intégration ; elles sont restaurées au redémarrage.
+Les tests unitaires et le navigateur sont complétés par un test d’intégration sur Home Assistant Core avec le gestionnaire réel (voir ci-dessous). Les sessions (configuration des bornes, consignes, état et énergie délivrée) sont sauvegardées périodiquement et lors du déchargement de l’intégration ; elles sont restaurées au redémarrage.
 ## Synchronisation automatique avec Pilotage recharge VE (v0.2.0)
 
 Installer **les deux intégrations** à jour sur la même instance Home Assistant :
@@ -57,7 +164,7 @@ Configurer → Synchroniser avec Pilotage recharge VE**.
 
 L'écran présente :
 - Le parking et le nombre de bornes ;
-- Les entités réelles du **compteur virtuel** L1, L2 et L3 ;
+- Les identifiants des entités du **compteur virtuel** L1, L2 et L3 ;
 - Le nombre de bornes virtuelles à ajouter et à actualiser.
 
 Cocher la confirmation pour lancer la synchronisation. Il n'y a aucune écriture
@@ -107,7 +214,7 @@ Ouvrir **Simulation VE** dans la barre latérale de Home Assistant (administrate
 - **Lecture seule** : état, courant réel (A, valeur de référence par phase),
   puissance électrique mesurée (kW), énergie restante (kWh), progression.
   Survoler le courant réel pour voir les trois intensités simulées.
-- Le résumé indique le nombre de bornes en charge, la puissance totale et les
+- Le résumé indique le nombre de bornes en charge, la puissance simulée et les
   courants et limites par phase ; un dépassement apparaît en rouge.
 - **Exécuter / Stop** démarrent (ou reprennent) / arrêtent toutes les bornes.
   L’action **Démarrer / Arrêter / Reprendre** d’une ligne agit uniquement sur

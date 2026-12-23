@@ -14,6 +14,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import DOMAIN, PLATFORMS
 from .model import Parking
+from .background import retained_measurements, restore_measurements, source_entities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,6 +29,12 @@ class SimulationRuntime:
             limits={p: float(config[f"limit_{p}"]) for p in ("l1", "l2", "l3")},
             trip_delay=float(config["trip_delay"]), seed=int(config["seed"]),
         )
+        self.real_sources = source_entities(config)
+        # Until the first reading (or restoration), a configured source is unknown.
+        self.parking.base_currents = dict.fromkeys(self.real_sources)
+        self.source_status = {}
+        self.refresh_background()
+        self.rebuilding = False
         self.configured_multiplier = self.parking.multiplier
         self.store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_sessions")
         self.task: asyncio.Task | None = None
@@ -39,6 +46,8 @@ class SimulationRuntime:
             "chargers": [asdict(c) for c in self.parking.chargers],
             "multiplier": self.parking.multiplier,
             "configured_multiplier": self.configured_multiplier,
+            "real_sources": self.real_sources,
+            "last_real_currents": self.parking.base_currents.copy(),
             "tripped": self.parking.tripped,
             "overload_elapsed": self.parking.overload_elapsed,
             "elapsed": self.parking.elapsed,
@@ -49,6 +58,14 @@ class SimulationRuntime:
         saved = await self.store.async_load()
         if not saved:
             return
+        # A newly available reading always wins over a persisted fallback.
+        # A cache from a different sensor is never applied to a new source.
+        restored = restore_measurements(self.real_sources, saved)
+        self.parking.base_currents = {
+            p: self.parking.base_currents[p] if self.source_status[p] == "live" else restored[p]
+            for p in self.real_sources
+        }
+        self.refresh_background()
         # Explicit changes in the integration options take precedence over a
         # previously saved dashboard override. Old session files remain valid.
         if saved.get("configured_multiplier") == self.configured_multiplier:
@@ -62,9 +79,15 @@ class SimulationRuntime:
             if isinstance(index, int) and 1 <= index <= self.parking.count:
                 self.parking.chargers[index - 1] = Charger(**{k: v for k, v in row.items() if k in allowed})
         self.parking.tripped = bool(saved.get("tripped", False))
-        self.parking.overload_elapsed = float(saved.get("overload_elapsed", 0))
+        if saved.get("real_sources", dict.fromkeys(self.real_sources)) == self.real_sources:
+            self.parking.overload_elapsed = float(saved.get("overload_elapsed", 0))
         self.parking.elapsed = float(saved.get("elapsed", 0))
         self.scenario = saved.get("scenario", "balanced")
+
+    def refresh_background(self):
+        self.parking.base_currents, self.source_status = retained_measurements(
+            self.hass.states, self.real_sources, self.parking.base_currents
+        )
 
     def update(self):
         async_dispatcher_send(self.hass, self.signal)
@@ -78,6 +101,7 @@ class SimulationRuntime:
                 await asyncio.sleep(0.5)
                 now = loop.time()
                 # Bound wall-clock discontinuities (suspend/resume).
+                self.refresh_background()
                 self.parking.tick(min(now - last, 2.0))
                 last = now
                 self.update()
