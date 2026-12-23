@@ -3,6 +3,7 @@
 //      node tests/test_dashboard_frontend.cjs
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const {version} = require("../custom_components/charging_station_simulator/manifest.json");
 const { chromium } = require("playwright");
 
 (async () => {
@@ -14,8 +15,9 @@ const { chromium } = require("playwright");
     const page = await browser.newPage({viewport: {width: 1145, height: 930}});
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
-    await page.setContent('<style>body{margin:0}aside{width:252px;position:fixed;inset:0 auto 0 0}article{margin-left:252px}</style><aside>Home Assistant</aside><article><charging-station-simulator-panel></charging-station-simulator-panel></article>');
-    await page.addScriptTag({path: path.resolve(__dirname, "../custom_components/charging_station_simulator/frontend/panel.js")});
+    await page.setContent('<style>body{margin:0}aside{width:252px;position:fixed;inset:0 auto 0 0}article{margin-left:252px}</style><aside>Home Assistant</aside><article></article>');
+    await page.addScriptTag({path: path.resolve(__dirname, "../custom_components/charging_station_simulator/frontend/panel.js"), type:"module"});
+    await page.evaluate(()=>customElements.whenDefined("charging-station-simulator-panel"));
     await page.evaluate(() => {
       const rows = Array.from({length: 20}, (_, i) => ({
         id: i + 1, name: String(i + 1).padStart(2, "0"), mode: "tri",
@@ -25,15 +27,28 @@ const { chromium } = require("playwright");
         currents: {l1:0,l2:0,l3:0}, power_kw: 0
       }));
       const entry = {id:"test",name:"Parking simulé",rows,time_factor:10,
-        totals:{l1:0,l2:0,l3:0},limits:{l1:100,l2:100,l3:100},tripped:false,power_kw:0};
+        totals:{l1:12.5,l2:16,l3:null},limits:{l1:100,l2:100,l3:100},tripped:false,power_kw:0,
+        real_currents:{l1:12.5,l2:16,l3:null},simulated_currents:{l1:0,l2:0,l3:0},
+        source_entities:{l1:"sensor.lixee_irms1",l2:"sensor.lixee_irms2",l3:"sensor.lixee_irms3"},
+        source_status:{l1:"live",l2:"live",l3:"missing"}};
       window.commands = [];
       window.entry = entry;
-      document.querySelector("charging-station-simulator-panel").hass = {
+      const panel = document.createElement("charging-station-simulator-panel");
+      if (!(panel instanceof customElements.get("charging-station-simulator-panel")) || !panel.shadowRoot)
+        throw new Error("Custom panel construction failed");
+      panel.hass = {
         callWS: async msg => {
           if (msg.type.endsWith("/dashboard")) return structuredClone([entry]);
           window.commands.push(msg);
           if (msg.action === "time_factor") entry.time_factor = msg.time_factor;
-          const selected = rows.filter(c => msg.charger === undefined || c.id === msg.charger);
+          if (msg.action === "random_parking") {
+            const template = {...entry.rows[0], state:"idle", configuration_locked:false,
+              can_stop:false, can_start:true, actual:0, delivered:0, target:120,
+              remaining:120, demand:48, setpoint:48, hardware_max:48};
+            entry.rows = Array.from({length:msg.count}, (_, i)=>({...template,id:i+1,name:String(i+1).padStart(2,"0")}));
+            return;
+          }
+          const selected = entry.rows.filter(c => msg.charger === undefined || c.id === msg.charger);
           for (const c of selected) {
             if (msg.action === "edit") {
               if (msg.setpoint === 7) throw Error("Consigne refusée");
@@ -46,8 +61,34 @@ const { chromium } = require("playwright");
           }
         }
       };
+      document.querySelector("article").append(panel);
     });
     await page.getByText("Parking simulé").waitFor();
+    assert.ok(await page.getByText("v"+version,{exact:true}).isVisible());
+    assert.equal(await page.getByRole("link",{name:"Paramétrage"}).getAttribute("href"),"/config/integrations/integration/charging_station_simulator");
+    const l1 = page.locator('.metric[data-phase="l1"]');
+    const l3 = page.locator('.metric[data-phase="l3"]');
+    assert.equal(await l1.locator("strong").innerText(), "12,5 A");
+    assert.equal(await l1.locator(".phase-real").innerText(), "Réel : 12,5 A");
+    assert.equal(await l1.locator(".phase-simulated").innerText(), "Simulé : 0,0 A");
+    assert.equal(await l1.locator(".phase-source").innerText(), "sensor.lixee_irms1");
+    assert.equal(await l3.locator("strong").innerText(), "Indisponible");
+    assert.ok(await l3.evaluate(e=>e.classList.contains("unavailable")));
+    await page.evaluate(()=>{
+      window.entry.real_currents.l1=20;
+      window.entry.simulated_currents.l1=16;
+      window.entry.totals.l1=36;
+      window.entry.source_status.l1="retained";
+      window.entry.source_entities.l3=null;
+      window.entry.source_status.l3="none";
+      window.entry.real_currents.l3=0;
+      window.entry.totals.l3=0;
+    });
+    await l1.getByText("36,0 A",{exact:true}).waitFor();
+    assert.equal(await l1.locator(".phase-simulated").innerText(), "Simulé : 16,0 A");
+    assert.equal(await l1.locator(".phase-real").innerText(), "Réel : 20,0 A · dernière valeur");
+    assert.ok(await l1.evaluate(e=>e.classList.contains("retained")));
+    await l3.getByText("Sans capteur réel",{exact:true}).waitFor();
     assert.equal(await page.locator("tbody tr").count(), 20);
     const tableFits = await page.locator(".scroll").evaluate(el => el.scrollWidth <= el.clientWidth + 1);
     assert.ok(tableFits, "Table should fit the supplied desktop reference width");
@@ -67,6 +108,7 @@ const { chromium } = require("playwright");
     await row.getByRole("button", {name: "Démarrer"}).click();
     await row.getByRole("button", {name: "Arrêter"}).waitFor();
     assert.ok(await demand.isDisabled());
+    assert.ok(await page.getByRole("button",{name:"Random",exact:true}).isDisabled());
     assert.ok(await energy.isDisabled());
     assert.ok(await mode.isDisabled());
     assert.ok(await consigne.isEnabled());
@@ -95,6 +137,24 @@ const { chromium } = require("playwright");
     await page.waitForFunction(() => window.entry.rows.every(c => c.state === "charging"));
     await page.getByRole("button", {name:"Stop",exact:true}).click();
     await page.waitForFunction(() => window.entry.rows.every(c => c.state === "idle"));
+    const random = page.getByRole("button",{name:"Random",exact:true});
+    const quantity = page.getByRole("spinbutton",{name:"Quantité de bornes aléatoires"});
+    await random.waitFor();
+    assert.ok(await random.isEnabled());
+    await quantity.fill("6");
+    await page.waitForTimeout(1700);
+    assert.equal(await quantity.inputValue(),"6");
+    page.once("dialog", dialog=>dialog.dismiss());
+    await random.click();
+    assert.equal(await page.locator("tbody tr").count(),20);
+    page.once("dialog", dialog=>dialog.accept());
+    await random.click();
+    await page.waitForFunction(()=>window.entry.rows.length===6);
+    await page.waitForFunction(()=>document.querySelector("charging-station-simulator-panel").shadowRoot.querySelectorAll("tbody tr").length===6);
+    assert.equal(await demand.inputValue(),"48");
+    assert.equal(await energy.inputValue(),"120");
+    assert.equal(await quantity.inputValue(),"6");
+    assert.equal(await page.locator("tbody tr").first().getByRole("button",{name:"Démarrer"}).isEnabled(),true);
     await page.setViewportSize({width:390,height:844});
     await page.evaluate(() => {document.querySelector("aside").remove();document.querySelector("article").style.marginLeft="0"});
     assert.ok(await page.locator(".scroll").evaluate(el => el.scrollWidth > el.clientWidth));

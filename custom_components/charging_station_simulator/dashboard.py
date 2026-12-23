@@ -5,6 +5,8 @@ import voluptuous as vol
 from .const import DOMAIN
 from .model import MODES
 from .dashboard_model import parking_snapshot, apply_action
+from homeassistant.exceptions import HomeAssistantError
+from .regeneration import regenerate
 
 PATH = "charging-station-simulator"
 KEY = DOMAIN + "_dashboard"
@@ -17,7 +19,7 @@ async def register(hass, entry):
             websocket_api.async_register_command(hass, snapshot)
             websocket_api.async_register_command(hass, action)
             hass.data[KEY + "_registered"] = True
-        await panel_custom.async_register_panel(hass, frontend_url_path=PATH, webcomponent_name=PATH+"-panel", module_url="/"+DOMAIN+"_static/panel.js?v=0.3.1", sidebar_title="Simulation VE", sidebar_icon="mdi:ev-station", require_admin=True, embed_iframe=False)
+        await panel_custom.async_register_panel(hass, frontend_url_path=PATH, webcomponent_name=PATH+"-panel", module_url="/"+DOMAIN+"_static/panel.js?v=0.4.0", sidebar_title="Simulation VE", sidebar_icon="mdi:ev-station", require_admin=True, embed_iframe=False)
     entries[entry.entry_id] = entry
 
 def unregister(hass, entry):
@@ -32,7 +34,7 @@ def unregister(hass, entry):
 @websocket_api.async_response
 async def snapshot(hass, connection, msg):
     result = [
-        dict(id=entry.entry_id, name=entry.title, **parking_snapshot(entry.runtime_data.parking))
+        dict(id=entry.entry_id, name=entry.title, **parking_snapshot(entry.runtime_data.parking, entry.runtime_data.real_sources, entry.runtime_data.source_status))
         for entry in hass.data.get(KEY, {}).values()
     ]
     connection.send_result(msg["id"], result)
@@ -41,8 +43,9 @@ async def snapshot(hass, connection, msg):
 @websocket_api.websocket_command({
     vol.Required("type"): DOMAIN + "/action",
     vol.Required("entry"): str,
-    vol.Required("action"): vol.In(["start", "stop", "edit", "time_factor", "reset_trip"]),
+    vol.Required("action"): vol.In(["start", "stop", "edit", "time_factor", "reset_trip", "random_parking"]),
     vol.Optional("charger"): int,
+    vol.Optional("count"): vol.All(int, vol.Range(min=1, max=100)),
     vol.Optional("mode"): vol.In(MODES),
     vol.Optional("demand"): vol.All(vol.Coerce(float), vol.Range(min=0, max=100)),
     vol.Optional("setpoint"): vol.All(vol.Coerce(float), vol.Range(min=0, max=100)),
@@ -57,11 +60,24 @@ async def action(hass, connection, msg):
         connection.send_error(msg["id"], "not_found", "Parking indisponible.")
         return
     runtime = entry.runtime_data
+    rebuilding = hass.data.setdefault(KEY + "_rebuilding", set())
+    if entry.entry_id in rebuilding:
+        connection.send_error(msg["id"], "busy", "Génération du parking en cours.")
+        return
     try:
-        apply_action(runtime.parking, msg)
-    except ValueError as err:
+        if msg["action"] == "random_parking":
+            if "charger" in msg or "count" not in msg:
+                raise ValueError("Indiquer le nombre de bornes à générer.")
+            rebuilding.add(entry.entry_id)
+            try:
+                await regenerate(hass, entry, msg["count"])
+            finally:
+                rebuilding.discard(entry.entry_id)
+        else:
+            apply_action(runtime.parking, msg)
+            runtime.update()
+            await runtime.store.async_save(runtime.session_data())
+    except (ValueError, HomeAssistantError) as err:
         connection.send_error(msg["id"], "invalid", str(err))
         return
-    runtime.update()
-    await runtime.store.async_save(runtime.session_data())
     connection.send_result(msg["id"])

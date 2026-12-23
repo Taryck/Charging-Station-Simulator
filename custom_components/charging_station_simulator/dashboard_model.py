@@ -1,7 +1,7 @@
 """Pure dashboard contract, shared by WebSocket handlers and unit tests."""
 
 
-def parking_snapshot(parking):
+def parking_snapshot(parking, sources=None, source_status=None):
     rows = []
     for c in parking.chargers:
         currents = c.current()
@@ -16,11 +16,16 @@ def parking_snapshot(parking):
             "can_stop": c.state == "charging",
             "currents": currents, "power_kw": 230 * sum(currents.values()) / 1000,
         })
+    simulated = parking.simulated_totals()
     totals = parking.totals()
     return {
         "rows": rows, "limits": parking.limits, "totals": totals,
+        "real_currents": parking.base_currents.copy(), "simulated_currents": simulated,
+        "source_entities": sources or dict.fromkeys(totals),
+        "source_status": source_status or dict.fromkeys(totals, "none"),
         "tripped": parking.tripped, "time_factor": parking.multiplier,
-        "power_kw": 230 * sum(totals.values()) / 1000,
+        # Existing power remains the power of virtual chargers only.
+        "power_kw": 230 * sum(simulated.values()) / 1000,
         "trip_delay": parking.trip_delay,
     }
 

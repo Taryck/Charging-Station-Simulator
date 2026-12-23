@@ -12,9 +12,21 @@
           "seed": "Graine aléatoire",
           "limit_l1": "Seuil de courant L1 (A)",
           "limit_l2": "Seuil de courant L2 (A)",
-          "limit_l3": "Seuil de courant L3 (A)"
+          "limit_l3": "Seuil de courant L3 (A)",
+          "source_l1": "Capteur réel L1 (facultatif)",
+          "source_l2": "Capteur réel L2 (facultatif)",
+          "source_l3": "Capteur réel L3 (facultatif)"
+        },
+        "description": "Choisir un capteur de courant réel par phase (facultatif). Le simulateur ajoute uniquement ses bornes virtuelles à cette mesure. Laisser vide pour une phase sans consommation réelle.",
+        "data_description": {
+          "source_l1": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur.",
+          "source_l2": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur.",
+          "source_l3": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur."
         }
       }
+    },
+    "error": {
+      "invalid_source": "Choisir un capteur externe au simulateur pour éviter une boucle de calcul."
     }
   },
   "options": {
@@ -39,12 +51,21 @@
           "seed": "Graine aléatoire",
           "limit_l1": "Seuil de courant L1 (A)",
           "limit_l2": "Seuil de courant L2 (A)",
-          "limit_l3": "Seuil de courant L3 (A)"
+          "limit_l3": "Seuil de courant L3 (A)",
+          "source_l1": "Capteur réel L1 (facultatif)",
+          "source_l2": "Capteur réel L2 (facultatif)",
+          "source_l3": "Capteur réel L3 (facultatif)"
+        },
+        "description": "Choisir un capteur de courant réel par phase (facultatif). Le simulateur ajoute uniquement ses bornes virtuelles à cette mesure. Laisser vide pour une phase sans consommation réelle.",
+        "data_description": {
+          "source_l1": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur.",
+          "source_l2": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur.",
+          "source_l3": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur."
         }
       },
       "sync": {
         "title": "Synchronisation du parking simulé",
-        "description": "Parking : {parking}. Bornes au total : {count}. À ajouter : {new_count}. À actualiser : {updated_count}. Compteurs virtuels : L1 = {meter_l1}, L2 = {meter_l2}, L3 = {meter_l3}. Une installation de test dédiée sera créée ou synchronisée. Les installations physiques et les autres sous-entrées ne seront jamais modifiées.",
+        "description": "Parking : {parking}. Bornes au total : {count}. À ajouter : {new_count}. À actualiser : {updated_count}. Compteurs virtuels (réel + simulé) : L1 = {meter_l1}, L2 = {meter_l2}, L3 = {meter_l3}. Une installation de test dédiée sera créée ou synchronisée. Les installations physiques et les autres sous-entrées ne seront jamais modifiées.",
         "data": {
           "confirm": "Je confirme la création ou la mise à jour de l'installation de test."
         }
@@ -53,7 +74,8 @@
     "error": {
       "manager_missing": "L'intégration Pilotage recharge VE est introuvable. Installe-la d'abord.",
       "entities_missing": "Certaines entités virtuelles ne sont pas encore enregistrées dans Home Assistant.",
-      "sync_failed": "La synchronisation a échoué. Consulte les journaux Home Assistant."
+      "sync_failed": "La synchronisation a échoué. Consulte les journaux Home Assistant.",
+      "invalid_source": "Choisir un capteur externe au simulateur pour éviter une boucle de calcul."
     }
   },
   "entity": {

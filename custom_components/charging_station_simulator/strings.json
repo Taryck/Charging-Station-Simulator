@@ -12,9 +12,21 @@
           "seed": "Random seed",
           "limit_l1": "Phase L1 current limit (A)",
           "limit_l2": "Phase L2 current limit (A)",
-          "limit_l3": "Phase L3 current limit (A)"
+          "limit_l3": "Phase L3 current limit (A)",
+          "source_l1": "Real current sensor L1 (optional)",
+          "source_l2": "Real current sensor L2 (optional)",
+          "source_l3": "Real current sensor L3 (optional)"
+        },
+        "description": "Choose an optional measurement of real current for each phase. Simulator charger current is added to it. Leave blank for a phase without a real load.",
+        "data_description": {
+          "source_l1": "Read-only current sensor in A, mA or kA. Do not select any simulator meter.",
+          "source_l2": "Read-only current sensor in A, mA or kA. Do not select any simulator meter.",
+          "source_l3": "Read-only current sensor in A, mA or kA. Do not select any simulator meter."
         }
       }
+    },
+    "error": {
+      "invalid_source": "Select a sensor outside the simulator to avoid a feedback loop."
     }
   },
   "options": {
@@ -39,12 +51,21 @@
           "seed": "Random seed",
           "limit_l1": "Phase L1 current limit (A)",
           "limit_l2": "Phase L2 current limit (A)",
-          "limit_l3": "Phase L3 current limit (A)"
+          "limit_l3": "Phase L3 current limit (A)",
+          "source_l1": "Real current sensor L1 (optional)",
+          "source_l2": "Real current sensor L2 (optional)",
+          "source_l3": "Real current sensor L3 (optional)"
+        },
+        "description": "Choose an optional measurement of real current for each phase. Simulator charger current is added to it. Leave blank for a phase without a real load.",
+        "data_description": {
+          "source_l1": "Read-only current sensor in A, mA or kA. Do not select any simulator meter.",
+          "source_l2": "Read-only current sensor in A, mA or kA. Do not select any simulator meter.",
+          "source_l3": "Read-only current sensor in A, mA or kA. Do not select any simulator meter."
         }
       },
       "sync": {
         "title": "Synchronize simulated parking",
-        "description": "Parking: {parking}. Total chargers: {count}. To add: {new_count}. To update: {updated_count}. Virtual meters: L1 = {meter_l1}, L2 = {meter_l2}, L3 = {meter_l3}. A dedicated test installation will be created or synchronized. Physical installations and unrelated subentries will never be modified.",
+        "description": "Parking: {parking}. Total chargers: {count}. To add: {new_count}. To update: {updated_count}. Virtual meters (real + simulated): L1 = {meter_l1}, L2 = {meter_l2}, L3 = {meter_l3}. A dedicated test installation will be created or synchronized. Physical installations and unrelated subentries will never be modified.",
         "data": {
           "confirm": "I confirm creation or update of the test installation."
         }
@@ -53,7 +74,8 @@
     "error": {
       "manager_missing": "EV Load Manager is not installed.",
       "entities_missing": "Some virtual entities are not registered yet in Home Assistant.",
-      "sync_failed": "Synchronization failed. Check Home Assistant logs."
+      "sync_failed": "Synchronization failed. Check Home Assistant logs.",
+      "invalid_source": "Select a sensor outside the simulator to avoid a feedback loop."
     }
   },
   "entity": {
