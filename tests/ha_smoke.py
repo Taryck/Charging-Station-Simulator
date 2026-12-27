@@ -5,6 +5,7 @@ on Python 3.13, then run with PILOTAGE_RECHARGE_VE_PATH pointing to manager
 source (default: manager-source next to this repository's tests).
 """
 import asyncio
+import json
 import math
 import os
 from pathlib import Path
@@ -49,7 +50,17 @@ http:
   server_host: 127.0.0.1
   server_port: {port}
 frontend:
+lovelace:
+recorder:
 """, encoding="utf-8")
+    if os.environ.get("TEST_NATIVE_HA_BROWSER"):
+        # Use the real frontend without running its first-launch wizard.
+        storage = directory / ".storage"
+        storage.mkdir(exist_ok=True)
+        (storage / "onboarding").write_text(json.dumps({
+            "version":4,"minor_version":1,"key":"onboarding",
+            "data":{"done":["user","core_config","integration","analytics"]},
+        }), encoding="utf-8")
     return port
 
 
@@ -95,6 +106,8 @@ async def run(directory, port):
 
         real("l1", 12000, "mA")
         real("l2", 10)
+        hass.states.async_set("sensor.bad_current", 10, {"device_class":"current", "unit_of_measurement":"W"})
+        hass.states.async_set("sensor.unitless", 10)
         config = dict(name="Test", count=1, time_factor=10, trip_delay=60, seed=12345,
                       source_l1="sensor.real_l1", source_l2="sensor.real_l2")
         flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
@@ -122,12 +135,14 @@ async def run(directory, port):
         real("l3", 5)
         snap = await ws_call(hass, port, {"type": DOMAIN + "/dashboard"})
         row = snap["result"][0]
-        assert row["backend_version"] == "0.4.1" and row["output_entities"] == totals
+        assert row["backend_version"] == "0.4.2" and row["output_entities"] == totals
         assert "sensor.real_l3" in row["source_candidates"] and totals["l1"] not in row["source_candidates"]
+        assert {"sensor.bad_current", "sensor.unitless"}.isdisjoint(row["source_candidates"])
         sources = {p: f"sensor.real_{p}" for p in PHASES}
         change = {"type": DOMAIN + "/configure_sources", "entry": sim.entry_id, "sources": sources}
         assert not (await ws_call(hass, port, change, admin=False))["success"]
         assert not (await ws_call(hass, port, {**change, "sources": {**sources, "l1": totals["l1"]}}))["success"]
+        assert not (await ws_call(hass, port, {**change, "sources": {**sources, "l1": "sensor.bad_current"}}))["success"]
         old_runtime = sim.runtime_data
         assert (await ws_call(hass, port, change))["success"]
         await wait_for(lambda: sim.state == ConfigEntryState.LOADED and sim.runtime_data is not old_runtime
@@ -136,6 +151,24 @@ async def run(directory, port):
         assert (await ws_call(hass, port, {**change, "sources": {**sources, "l3": None}}))["success"]
         await wait_for(lambda: sim.state == ConfigEntryState.LOADED and sim.runtime_data is not old_runtime
                        and value(totals["l3"]) == 0, "Dashboard source clearing failed")
+        if os.environ.get("TEST_NATIVE_HA_BROWSER"):
+            for i in range(500):
+                hass.states.async_set(f"sensor.native_current_{i}", i, {"unit_of_measurement":"A", "device_class":"current", "friendly_name":f"Native garage {i}"})
+            hass.states.async_set("sensor.native_wrong_unit", 3, {"unit_of_measurement":"W","friendly_name":"Native wrong unit"})
+            url_native = f"http://127.0.0.1:{port}"
+            browser_user = await hass.auth.async_create_user("Native browser test", group_ids=[GROUP_ID_ADMIN])
+            token = await hass.auth.async_create_refresh_token(browser_user, client_id=url_native+"/")
+            tokens = {"hassUrl":url_native,"clientId":url_native+"/","access_token":hass.auth.async_create_access_token(token),"refresh_token":token.token,"expires_in":1800}
+            process = await asyncio.create_subprocess_exec("node", str(ROOT / "tests" / "test_native_controls.cjs"), env={**os.environ,"HA_NATIVE_MODE":"simulator","HA_NATIVE_URL":url_native,"HA_NATIVE_TOKENS":json.dumps(tokens)})
+            try:
+                assert await asyncio.wait_for(process.wait(), 120) == 0, "Native HA browser test failed"
+            finally:
+                if process.returncode is None:
+                    process.kill()
+                    await process.wait()
+            for i in range(500):
+                hass.states.async_remove(f"sensor.native_current_{i}")
+            hass.states.async_remove("sensor.native_wrong_unit")
         print("Dashboard sources: registry identities, permissions, feedback rejection and saved settings passed.", flush=True)
 
         async def options(step):
@@ -256,9 +289,13 @@ async def run(directory, port):
         fields = flow["data_schema"].schema
         key = next(k for k in fields if str(k) == "source_l1")
         assert key.description["suggested_value"] == "sensor.real_l1"
-        result = await hass.config_entries.options.async_configure(
-            flow["flow_id"], {**config, "source_l1": totals["l1"]})
-        assert result["type"] == "form" and result["errors"]["source_l1"] == "invalid_source", result
+        from homeassistant.data_entry_flow import InvalidData
+        try:
+            result = await hass.config_entries.options.async_configure(
+                flow["flow_id"], {**config, "source_l1": totals["l1"]})
+            assert result["type"] == "form" and result["errors"]["source_l1"] == "invalid_source", result
+        except InvalidData:
+            pass  # The native entity selector now also excludes this ID.
         updated = {k: v for k, v in config.items() if k != "source_l1"}
         previous_runtime = sim.runtime_data
         energy = previous_runtime.parking.chargers[0].delivered_kwh

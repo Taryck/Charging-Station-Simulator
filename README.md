@@ -9,6 +9,20 @@ Integration Home Assistant installable via HACS. **Aucune commande n'est envoyé
 3. Configurer le **nombre de bornes** (1–100, défaut 10), le multiplicateur de temps (défaut ×10), le temps maximum de dépassement (défaut 15 s) la graine aléatoire et, facultativement, un capteur de courant réel par phase.
 
 
+## 0.4.2 — Recherche des entités d’intensité
+
+Les trois champs de source utilisent le sélecteur natif Home Assistant
+(`ha-entity-picker`) avec recherche par nom convivial ou
+identifiant (et, si disponibles dans Home Assistant, appareil et zone).
+Seuls les capteurs avec une unité d’intensité (A, mA ou kA) sont proposés.
+Le formulaire natif de configuration utilise également ce filtre.
+Les contrôles natifs sont chargés à la demande depuis le frontend installé
+(sans CDN). En cas d’échec de chargement, le panneau indique d’utiliser
+Paramétrage. Le workflow teste aussi la recherche avec 500 capteurs dans
+un navigateur connecté à Home Assistant Core. Les
+sources déjà configurées sont conservées ; les capteurs du parking lui-même
+ne peuvent pas être sélectionnés.
+
 ## 0.4.1 — Configuration des sources directement dans Simulation VE
 
 Le bloc permanent **Sources de courant réel** comporte trois sélecteurs L1/L2/L3

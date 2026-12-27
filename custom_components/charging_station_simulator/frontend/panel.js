@@ -1,5 +1,5 @@
 const DOMAIN = "charging_station_simulator";
-const VERSION = "0.4.1";
+const VERSION = "0.4.2";
 const CONFIG_URL = "/config/integrations/integration/charging_station_simulator";
 const STATES = {idle: "À l’arrêt", charging: "En charge", stopping: "Arrêt en cours", complete: "Terminée"};
 const MODES = {tri: "Triphasé", l1: "Mono · L1", l2: "Mono · L2", l3: "Mono · L3"};
@@ -50,7 +50,11 @@ button:focus-visible,input:focus-visible,select:focus-visible {outline:2px solid
 .metric.over strong {color:var(--error-color,#b44141)}
 .table-card {overflow:hidden}
 .table-head {display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:14px 16px;border-bottom:1px solid var(--line)}
-.source-card {margin-bottom:14px;padding:12px 16px}
+.source-card {margin-bottom:14px;padding:12px 16px;overflow:visible}
+.native-control {min-width:0;width:100%}
+.native-control ha-entity-picker,.native-control ha-selector {display:block;width:100%;min-width:0}
+.native-control small {color:var(--muted)}
+
 .source-card h2 {margin-bottom:4px}
 .source-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:12px 0}
 .source-field {display:grid;gap:4px;min-width:0}
@@ -115,6 +119,93 @@ function node(parent, tag, text = "", cls = "") {
   parent.append(element);
   return element;
 }
+
+/** Use HA's own lazy-loaded controls, never a second entity-list implementation. */
+let controlsPromise;
+function loadNativeControls() {
+  if (customElements.get("ha-entity-picker") && customElements.get("ha-selector")) return Promise.resolve();
+  if (!controlsPromise) {
+    // The Glance editor imports both ha-form (ha-selector) and hui-entity-editor (ha-entity-picker).
+    // On a direct sidebar URL Lovelace may not have been loaded yet.
+    const load = async () => {
+      if (!window.loadCardHelpers) {
+        await customElements.whenDefined("partial-panel-resolver");
+        const resolver = document.createElement("partial-panel-resolver");
+        await resolver._getRoutes([{url_path:"lovelace",component_name:"lovelace"}]).routes.lovelace.load();
+      }
+      const helpers = await window.loadCardHelpers();
+      const card = await helpers.createCardElement({type:"glance",entities:[]});
+      await card.constructor.getConfigElement();
+      await Promise.all(["ha-entity-picker","ha-selector"].map(tag=>customElements.whenDefined(tag)));
+    };
+    let timeout;
+    controlsPromise = Promise.race([load(),new Promise((_,reject)=>{
+      timeout=setTimeout(()=>reject(new Error("HA controls not loaded")),15000);
+    })]).finally(()=>clearTimeout(timeout)).catch(error=>{controlsPromise=null;throw error;});
+  }
+  return controlsPromise;
+}
+
+/** Keep drafts outside the native control while it is lazy-loaded. */
+function nativeControl(parent,tag,initial,changed,messages) {
+  const host=node(parent,"div","","native-control");
+  const status=node(host,"small",messages.loading);
+  const props={...initial};
+  let element;
+  const sync=()=>{if(element)for(const [key,value] of Object.entries(props))if(element[key]!==value)element[key]=value;};
+  const mount=()=>{
+    if(element)return;
+    element=document.createElement(tag);
+    sync();
+    if(changed)element.addEventListener("value-changed",event=>{
+      event.stopPropagation();
+      if(props.disabled){sync();return;}
+      changed(event.detail?.value);
+      sync();
+    });
+    status.remove();
+    host.append(element);
+  };
+  if(customElements.get(tag))mount();
+  else loadNativeControls().then(mount).catch(()=>{status.textContent=messages.failed;status.classList.add("source-warning");});
+  return {
+    get value(){return props.value;},
+    set value(value){props.value=value;sync();},
+    get disabled(){return props.disabled;},
+    set disabled(value){props.disabled=Boolean(value);sync();},
+    setProps(values){Object.assign(props,values);sync();},
+    host,
+  };
+}
+
+function entityPicker(parent,label,onChange,messages,hass,clear=true) {
+  let allowed = [];
+  let signature;
+  const control=nativeControl(parent,"ha-entity-picker",{
+    hass,label,value:"",disabled:true,required:!clear,hideClearIcon:!clear,
+    allowCustomEntity:false,showEntityId:true,includeEntities:[],
+    placeholder:messages.empty,entityFilter:()=>false,
+  },value=>{
+    const next=value||"";
+    if((next&&allowed.includes(next))||(!next&&clear)){
+      if(next!==control.value){control.value=next;onChange();}
+    }
+  },messages);
+  control.setOptions=(ids,ha)=>{
+    const next=[...new Set(ids.filter(id=>typeof id==="string"&&id))];
+    const current=JSON.stringify(next);
+    if(current!==signature){
+      signature=current;
+      allowed=next;
+      const permitted=new Set(next);
+      control.setProps({includeEntities:next,entityFilter:entity=>permitted.has(entity.entity_id)});
+    }
+    control.setProps({hass:ha});
+  };
+  return control;
+}
+
+const PICKER_WORDS={empty:"Sans capteur réel",loading:"Chargement du sélecteur Home Assistant…",failed:"Sélecteur Home Assistant indisponible. Utilisez Paramétrage."};
 
 class Dashboard extends HTMLElement {
   constructor() {
@@ -241,11 +332,9 @@ class Dashboard extends HTMLElement {
     let section;
     for (const phase of ["l1","l2","l3"]) {
       const field = node(sourceGrid,"div","","source-field");
-      const label = node(field,"label","Capteur réel "+phase.toUpperCase());
-      const select = node(label,"select");
-      select.setAttribute("aria-label","Capteur réel "+phase.toUpperCase());
+      const label="Capteur réel "+phase.toUpperCase();
+      const select=entityPicker(field,label,()=>{section.sourceDirty=true;section.saveSources.disabled=false;},PICKER_WORDS,this._hass);
       const output = node(field,"small");
-      select.addEventListener("change",()=>{section.sourceDirty=true;section.saveSources.disabled=false;});
       sourceFields[phase]={select,output};
     }
     const saveSources = this.button(sourceCard,"Enregistrer les sources","Enregistrer les trois capteurs réels",()=>{
@@ -380,14 +469,11 @@ class Dashboard extends HTMLElement {
         s.sourceSignature = sourceSignature;
         for (const [phase,field] of Object.entries(s.sourceFields)) {
           const value = e.source_entities?.[phase] || "";
-          field.select.replaceChildren();
-          const none = node(field.select,"option","Sans capteur réel");none.value="";
-          const candidates = [...new Set([...(e.source_candidates||[]), ...(value?[value]:[])])].sort();
-          for (const id of candidates) {const opt=node(field.select,"option",id);opt.value=id;}
           field.select.value=value;
         }
       }
       for (const [phase,field] of Object.entries(s.sourceFields)) {
+        field.select.setOptions(e.source_candidates||[],this._hass);
         field.select.disabled=!sourceAPI;
         field.output.textContent="Sortie pilotage : "+(e.output_entities?.[phase]||"non fournie");
       }
