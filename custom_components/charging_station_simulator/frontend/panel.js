@@ -1,5 +1,5 @@
 const DOMAIN = "charging_station_simulator";
-const VERSION = "0.4.0";
+const VERSION = "0.4.1";
 const CONFIG_URL = "/config/integrations/integration/charging_station_simulator";
 const STATES = {idle: "À l’arrêt", charging: "En charge", stopping: "Arrêt en cours", complete: "Terminée"};
 const MODES = {tri: "Triphasé", l1: "Mono · L1", l2: "Mono · L2", l3: "Mono · L3"};
@@ -50,6 +50,14 @@ button:focus-visible,input:focus-visible,select:focus-visible {outline:2px solid
 .metric.over strong {color:var(--error-color,#b44141)}
 .table-card {overflow:hidden}
 .table-head {display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:14px 16px;border-bottom:1px solid var(--line)}
+.source-card {margin-bottom:14px;padding:12px 16px}
+.source-card h2 {margin-bottom:4px}
+.source-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:12px 0}
+.source-field {display:grid;gap:4px;min-width:0}
+.source-field label {font-size:12px;font-weight:600}
+.source-field select {width:100%;min-width:0}
+.source-field small {color:var(--muted);overflow-wrap:anywhere}
+.source-warning {font-size:12px;color:var(--warning-color,#bf750b);margin:6px 0}
 .random-tools {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .random-tools label {font-size:12px;color:var(--muted)}
 .random-tools input {width:64px}
@@ -164,8 +172,14 @@ class Dashboard extends HTMLElement {
     this.generation++;
     this.message.textContent = "";
     try {
-      await this._hass.callWS({type: DOMAIN + "/action", entry, action,
-        ...(charger === undefined ? {} : {charger}), ...extra});
+      if (action === "configure_sources") {
+        await this._hass.callWS({type: DOMAIN + "/configure_sources", entry, ...extra});
+        const section = this.sections.get(entry);
+        if (section) {section.sourceDirty = false;section.sourceSignature = null;}
+      } else {
+        await this._hass.callWS({type: DOMAIN + "/action", entry, action,
+          ...(charger === undefined ? {} : {charger}), ...extra});
+      }
     } catch (error) {
       this.message.textContent = error.message || String(error);
     } finally {
@@ -215,9 +229,29 @@ class Dashboard extends HTMLElement {
     const title = node(heading, "h1", entry.name);
     const status = node(heading, "p", "", "status");
     const headerActions = node(header,"div","","actions");
-    node(headerActions,"small","v"+VERSION,"version");
+    const versionLabel = node(headerActions,"small","v"+VERSION,"version");
     const settings = node(headerActions,"a","Paramétrage","settings-link");
     settings.href = CONFIG_URL;
+    const sourceCard = node(root,"div","","table-card source-card");
+    node(sourceCard,"h2","Sources de courant réel");
+    node(sourceCard,"p","Capteurs LiXee (A) + consommation simulée = courants totaux transmis au pilotage.","status");
+    const sourceWarning = node(sourceCard,"p","","source-warning");
+    const sourceGrid = node(sourceCard,"div","","source-grid");
+    const sourceFields = {};
+    let section;
+    for (const phase of ["l1","l2","l3"]) {
+      const field = node(sourceGrid,"div","","source-field");
+      const label = node(field,"label","Capteur réel "+phase.toUpperCase());
+      const select = node(label,"select");
+      select.setAttribute("aria-label","Capteur réel "+phase.toUpperCase());
+      const output = node(field,"small");
+      select.addEventListener("change",()=>{section.sourceDirty=true;section.saveSources.disabled=false;});
+      sourceFields[phase]={select,output};
+    }
+    const saveSources = this.button(sourceCard,"Enregistrer les sources","Enregistrer les trois capteurs réels",()=>{
+      this.command(entry.id,"configure_sources",undefined,{sources:Object.fromEntries(
+        Object.entries(sourceFields).map(([p,f])=>[p,f.select.value||null]))});
+    },"primary");
     const toolbar = node(root, "div", "", "toolbar");
     const actions = node(toolbar, "div", "", "actions");
     const start = this.button(actions, "Exécuter", "Démarrer ou reprendre toutes les bornes à l’arrêt", () => this.command(entry.id, "start"), "primary");
@@ -293,7 +327,9 @@ class Dashboard extends HTMLElement {
     column(labels, "Restant (kWh)");
     const body = node(table, "tbody");
     node(card, "div", "La configuration bleue est verrouillée pendant la charge et l’arrêt. La consigne verte agit en direct, dans les limites matérielles. Arrêter une borne conserve son énergie délivrée. Énergie (kWh) = puissance (kW) × temps réel (h) × facteur.", "note");
-    return {root, title, status, start, stop, reset, time, factorHint, active, power, phases, body, count, random, serverCount:entry.rows.length, rows:new Map()};
+    section = {root, title, status, start, stop, reset, time, factorHint, active, power, phases, body, count, random,
+      versionLabel, sourceWarning, sourceFields, saveSources, sourceDirty:false, serverCount:entry.rows.length, rows:new Map()};
+    return section;
   }
   createRow(section, entry, c) {
     const row = node(section.body, "tr");
@@ -334,6 +370,28 @@ class Dashboard extends HTMLElement {
       let s = this.sections.get(e.id);
       if (!s) {s = this.createSection(e);this.sections.set(e.id,s);}
       s.title.textContent = e.name;
+      const sourceAPI = e.backend_version === VERSION && Array.isArray(e.source_candidates);
+      const oldPayload = !e.source_status || !e.real_currents || !e.simulated_currents || !e.source_entities;
+      s.versionLabel.textContent = "v"+VERSION+(e.backend_version && e.backend_version!==VERSION ? " · Backend "+e.backend_version : "");
+      s.sourceWarning.textContent = sourceAPI ? "" :
+        "Interface et moteur non synchronisés. Mettez à jour le simulateur et redémarrez Home Assistant, puis actualisez cette page.";
+      const sourceSignature = JSON.stringify([e.source_entities,e.source_candidates,e.backend_version]);
+      if (s.sourceSignature !== sourceSignature && !s.sourceDirty) {
+        s.sourceSignature = sourceSignature;
+        for (const [phase,field] of Object.entries(s.sourceFields)) {
+          const value = e.source_entities?.[phase] || "";
+          field.select.replaceChildren();
+          const none = node(field.select,"option","Sans capteur réel");none.value="";
+          const candidates = [...new Set([...(e.source_candidates||[]), ...(value?[value]:[])])].sort();
+          for (const id of candidates) {const opt=node(field.select,"option",id);opt.value=id;}
+          field.select.value=value;
+        }
+      }
+      for (const [phase,field] of Object.entries(s.sourceFields)) {
+        field.select.disabled=!sourceAPI;
+        field.output.textContent="Sortie pilotage : "+(e.output_entities?.[phase]||"non fournie");
+      }
+      s.saveSources.disabled=!sourceAPI||!s.sourceDirty;
       s.status.textContent = e.tripped ? "Disjoncteur virtuel déclenché" : e.rows.length + " bornes virtuelles · 230 V phase-neutre";
       s.status.classList.toggle("tripped", e.tripped);
       s.start.disabled = !e.rows.some(c => c.can_start) || e.rows.some(c => !c.configuration_locked && !c.can_start);
@@ -341,7 +399,7 @@ class Dashboard extends HTMLElement {
       s.reset.hidden = !e.tripped;
       const running = e.rows.some(c => c.configuration_locked);
       s.count.disabled = running;
-      s.random.disabled = running;
+      s.random.disabled = running || oldPayload;
       s.random.title = running ? "Arrêter toutes les bornes avant de générer un parking" : "Remplacer le parking par des bornes aléatoires à l’arrêt";
       if (s.serverCount !== e.rows.length) {
         s.serverCount = e.rows.length;
@@ -355,18 +413,20 @@ class Dashboard extends HTMLElement {
       s.power.hint.textContent = "Bornes virtuelles uniquement · 230 V";
       for (const phase of ["l1","l2","l3"]) {
         const m = s.phases[phase];
-        const total = e.totals[phase];
+        const total = e.totals?.[phase];
         m.value.textContent = amps(total);
-        m.hint.textContent = "Limite : " + fmt(e.limits[phase],0) + " A";
-        const sourceStatus = e.source_status[phase];
-        m.real.textContent = "Réel : " + amps(e.real_currents[phase]) +
+        const limit=e.limits?.[phase];
+        m.hint.textContent = "Limite : " + amps(limit) + (e.limit_status==="manager" ? " · Pilotage VE" : e.limit_status==="unavailable" ? " · Pilotage VE indisponible" : " · autonome");
+        m.hint.title=e.limit_manager||"Limite réglable dans Pilotage VE après synchronisation";
+        const sourceStatus = e.source_status?.[phase];
+        m.real.textContent = "Réel : " + amps(e.real_currents?.[phase]) +
           (sourceStatus === "retained" ? " · dernière valeur" : sourceStatus === "missing" ? " · aucune mesure reçue" : "");
         m.real.title = sourceStatus === "retained" ? "Source indisponible : dernière mesure valide conservée" : "";
         m.box.classList.toggle("retained", sourceStatus === "retained");
-        m.simulated.textContent = "Simulé : " + amps(e.simulated_currents[phase]);
-        m.source.textContent = e.source_entities[phase] || "Sans capteur réel";
+        m.simulated.textContent = "Simulé : " + amps(e.simulated_currents?.[phase]);
+        m.source.textContent = e.source_entities ? (e.source_entities[phase] || "Sans capteur réel") : "Source non fournie par le moteur";
         m.source.title = m.source.textContent;
-        m.box.classList.toggle("over", Number.isFinite(total) && total > e.limits[phase]);
+        m.box.classList.toggle("over", Number.isFinite(total) && Number.isFinite(limit) && total > limit);
         m.box.classList.toggle("unavailable", !Number.isFinite(total));
       }
       const rowIds = new Set(e.rows.map(c => c.id));

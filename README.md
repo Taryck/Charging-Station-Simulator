@@ -6,12 +6,46 @@ Integration Home Assistant installable via HACS. **Aucune commande n'est envoyé
 
 1. HACS → Dépôts personnalisés → `https://github.com/Taryck/Charging-Station-Simulator` → catégorie **Intégration**.
 2. Installer, redémarrer Home Assistant, puis ajouter **Charging Station Simulator** depuis Paramètres → Appareils et services.
-3. Configurer le **nombre de bornes** (1–100, défaut 10), les seuils des 3 phases, le multiplicateur de temps (défaut ×10), le temps maximum de dépassement (défaut 15 s) la graine aléatoire et, facultativement, un capteur de courant réel par phase.
+3. Configurer le **nombre de bornes** (1–100, défaut 10), le multiplicateur de temps (défaut ×10), le temps maximum de dépassement (défaut 15 s) la graine aléatoire et, facultativement, un capteur de courant réel par phase.
 
+
+## 0.4.1 — Configuration des sources directement dans Simulation VE
+
+Le bloc permanent **Sources de courant réel** comporte trois sélecteurs L1/L2/L3
+et affiche l'identifiant réel de chaque capteur de sortie du parking, y compris
+après renommage dans le registre HA. Sélectionner les trois capteurs LiXee
+puis cliquer sur **Enregistrer les sources**. Il n'est pas nécessaire de
+recréer le parking : la configuration et les sessions sont conservées.
+Le formulaire natif (roue dentée du hub → Paramètres) reste disponible.
+
+Après une mise à jour HACS, redémarrer **Home Assistant** (pas seulement
+recharger l'intégration ou la page), puis actualiser le navigateur (Ctrl+F5).
+Vérifier la version dans Paramètres → Appareils et services et sur le panneau.
+Si le moteur Python est encore ancien ou si le navigateur affiche une version
+différente, le tableau reste lisible et signale le décalage ; les fonctionnalités
+de configuration nécessitant la nouvelle API restent désactivées.
+
+### Limite de courant : un seul réglage dans Pilotage VE
+
+Après synchronisation, le parking lit les limites effectives du gestionnaire
+lié depuis son capteur d'état d'installation Home Assistant (registre
+d'entités, renommages acceptés), environ toutes les 0,5 s. Le disjoncteur
+virtuel et le tableau de bord utilisent les mêmes limites que l'automate :
+valeurs fixes ou entité commune. Aucun seuil n'est à ressaisir dans Simulation
+VE. Le temps de déclenchement du disjoncteur virtuel reste réglable ici.
+
+Un parking autonome (pas encore lié) utilise 60 A par phase en lecture seule,
+ou les anciens seuils enregistrés avant la mise à jour. Ces valeurs amorcent
+la première importation, sans modifier les seuils d'un gestionnaire existant.
+Si le gestionnaire lié ou son entité de limite est indisponible, la limite
+concernée est signalée inconnue ; aucun seuil de remplacement n'est inventé.
+Le disjoncteur virtuel ne peut pas évaluer une phase sans limite valide.
+Les mesures réelles LiXee continuent à conserver leur dernière valeur valide,
+indépendamment du seuil.
 
 ## 0.4.0 — Courant réel + bornes simulées
 
-Dans **Simulation VE → Paramétrage** (ou **Paramètres → Appareils et services →
+Dans **Simulation VE → Sources de courant réel** (ou **Paramètres → Appareils et services →
 Charging Station Simulator → Configurer → Paramètres**), sélectionner un
 capteur de courant réel facultatif pour chaque phase. Les choix sont également
 disponibles lors de la création du parking.
@@ -50,7 +84,7 @@ Exemple de configuration avec des capteurs LiXee (adapter leurs identifiants
   n'est nécessaire pour cette fonctionnalité. Sinon, utiliser la
   synchronisation décrite plus bas.
 - Le seuil et le disjoncteur virtuels tiennent compte du courant combiné ;
-  les seuils de simulation et du gestionnaire doivent être cohérents.
+  les limites effectives sont celles du gestionnaire lié.
   La puissance (kW), l'énergie (kWh) et le facteur temps ne concernent que
   les bornes fictives, jamais la consommation réelle.
 - Modifier les sources recharge la configuration et conserve les sessions
@@ -63,11 +97,11 @@ Exemple de configuration avec des capteurs LiXee (adapter leurs identifiants
 Les tests couvrent les conversions d'unités, les mesures indisponibles,
 les sommes par phase et l'interaction avec le coupe-circuit virtuel.
 Le test `tests/ha_smoke.py` lance une instance locale Home Assistant
-temporaire avec Pilotage recharge VE 0.5.2 : création et configuration,
+temporaire avec Pilotage recharge VE : création et configuration,
 synchronisation, variation de la charge réelle, correction automatique
 par le gestionnaire, conservation des dernières valeurs pendant une
 indisponibilité et après rechargement, changement de source, génération
-aléatoire du parking et réconciliation du gestionnaire, sans appareil physique. Pour le reproduire, utiliser
+aléatoire du parking et réconciliation du gestionnaire, sans appareil physique. Il vérifie également la sélection des sources par WebSocket, les droits administrateur et le rejet d’une boucle directe. Les tests vérifient également la propagation des seuils fixes et de la source de limite dynamique, son indisponibilité et la réaction automatique lors de sa diminution. Pour le reproduire, utiliser
 Python 3.13 et les dépendances épinglées dans le workflow GitHub Actions,
 puis lancer `PILOTAGE_RECHARGE_VE_PATH=/chemin/vers/Pilotage-recharge-ve python tests/ha_smoke.py`.
 
@@ -182,7 +216,7 @@ cela fonctionne même si un utilisateur a renommé ses entités.
 
 **Effet attendu :** l'intégration de pilotage peut agir sur les consignes
 virtuelles dès la première synchronisation. Pour éviter une coupure virtuelle
-avant même de commencer le test, ajuster d'abord les seuils du simulateur et
+avant même de commencer le test, ajuster d'abord les seuils dans Pilotage VE et
 la durée de dépassement.
 
 Tests associés : `tests/test_synchronization.py`.

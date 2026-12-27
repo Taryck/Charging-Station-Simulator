@@ -134,3 +134,14 @@ def test_combined_total_keeps_evolving_with_cached_measurement():
         p.tick(.5)
         assert p.totals()["l1"] == round(12 + p.simulated_totals()["l1"], 3)
     assert status["l1"] == "retained"
+
+
+def test_unknown_shared_limit_does_not_invent_trip_threshold():
+    p = Parking(count=1, trip_delay=1, limits=dict.fromkeys(("l1","l2","l3")))
+    p.base_currents = {"l1":100, "l2":0, "l3":0}
+    assert p.excess() == dict.fromkeys(("l1","l2","l3"))
+    p.tick(2)
+    assert not p.tripped
+    p.limits = dict.fromkeys(("l1","l2","l3"), 60)
+    p.tick(1)
+    assert p.tripped

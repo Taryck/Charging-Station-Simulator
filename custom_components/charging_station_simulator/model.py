@@ -177,7 +177,7 @@ class Charger:
 class Parking:
     count: int = 10
     multiplier: float = DEFAULT_TIME_FACTOR
-    limits: dict[str, float] = field(default_factory=lambda: dict.fromkeys(PHASES, 50.0))
+    limits: dict[str, float | None] = field(default_factory=lambda: dict.fromkeys(PHASES, 50.0))
     trip_delay: float = 15.0
     seed: int = 12345
     chargers: list[Charger] = field(init=False)
@@ -215,7 +215,7 @@ class Parking:
     def excess(self) -> dict[str, float | None]:
         totals = self.totals()
         return {p: round(max(0.0, totals[p] - self.limits[p]), 3)
-                if totals[p] is not None else None for p in PHASES}
+                if totals[p] is not None and self.limits[p] is not None else None for p in PHASES}
 
     def tick(self, dt: float) -> None:
         """Advance real-time physics by dt; only energy is accelerated."""

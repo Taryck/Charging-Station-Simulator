@@ -39,7 +39,9 @@ def build_import_data(hass, entry) -> dict:
         data[f"current_{phase}"] = _entity_id(
             registry, entry.entry_id, "sensor", f"total_{phase}"
         )
-        data[f"max_{phase}"] = float(parking.limits[phase])
+        data[f"max_{phase}"] = float(
+            getattr(entry.runtime_data, "standalone_limits", parking.limits)[phase]
+        )
 
     for charger in parking.chargers:
         suffix = f"borne_{charger.index:02d}"

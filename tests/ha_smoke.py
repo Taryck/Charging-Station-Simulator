@@ -15,6 +15,8 @@ import tempfile
 from unittest.mock import patch
 
 import ifaddr
+import aiohttp
+from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_USER
 from homeassistant import bootstrap
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import entity_registry as er
@@ -48,6 +50,7 @@ http:
   server_port: {port}
 frontend:
 """, encoding="utf-8")
+    return port
 
 
 async def wait_for(predicate, description, seconds=30):
@@ -58,7 +61,21 @@ async def wait_for(predicate, description, seconds=30):
     raise AssertionError(description)
 
 
-async def run(directory):
+async def ws_call(hass, port, message, admin=True):
+    url = f"http://127.0.0.1:{port}"
+    user = await hass.auth.async_create_user("Source tester", group_ids=[GROUP_ID_ADMIN if admin else GROUP_ID_USER])
+    token = await hass.auth.async_create_refresh_token(user, client_id=url + "/")
+    access = hass.auth.async_create_access_token(token)
+    async with aiohttp.ClientSession(trust_env=False) as session:
+        async with session.ws_connect(url.replace("http:", "ws:") + "/api/websocket") as ws:
+            assert (await ws.receive_json())["type"] == "auth_required"
+            await ws.send_json({"type": "auth", "access_token": access})
+            assert (await ws.receive_json())["type"] == "auth_ok"
+            await ws.send_json({"id": 1, **message})
+            return await asyncio.wait_for(ws.receive_json(), 15)
+
+
+async def run(directory, port):
     hass = await bootstrap.async_setup_hass(RuntimeConfig(config_dir=str(directory), log_no_color=True))
     assert hass is not None
     sim = manager = None
@@ -79,11 +96,11 @@ async def run(directory):
         real("l1", 12000, "mA")
         real("l2", 10)
         config = dict(name="Test", count=1, time_factor=10, trip_delay=60, seed=12345,
-                      limit_l1=60, limit_l2=60, limit_l3=60,
                       source_l1="sensor.real_l1", source_l2="sensor.real_l2")
         flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
         assert flow["type"] == "form" and {str(k) for k in flow["data_schema"].schema} >= {
             "source_l1", "source_l2", "source_l3"}
+        assert not any(str(k).startswith("limit_") for k in flow["data_schema"].schema)
         result = await hass.config_entries.flow.async_configure(flow["flow_id"], config)
         assert result["type"] == "create_entry", result
         sim = result["result"]
@@ -102,6 +119,25 @@ async def run(directory):
         assert hass.states.get(totals["l1"]).attributes["source_entity"] == "sensor.real_l1"
         assert "charging-station-simulator" in hass.data["frontend_panels"]
 
+        real("l3", 5)
+        snap = await ws_call(hass, port, {"type": DOMAIN + "/dashboard"})
+        row = snap["result"][0]
+        assert row["backend_version"] == "0.4.1" and row["output_entities"] == totals
+        assert "sensor.real_l3" in row["source_candidates"] and totals["l1"] not in row["source_candidates"]
+        sources = {p: f"sensor.real_{p}" for p in PHASES}
+        change = {"type": DOMAIN + "/configure_sources", "entry": sim.entry_id, "sources": sources}
+        assert not (await ws_call(hass, port, change, admin=False))["success"]
+        assert not (await ws_call(hass, port, {**change, "sources": {**sources, "l1": totals["l1"]}}))["success"]
+        old_runtime = sim.runtime_data
+        assert (await ws_call(hass, port, change))["success"]
+        await wait_for(lambda: sim.state == ConfigEntryState.LOADED and sim.runtime_data is not old_runtime
+                       and value(totals["l3"]) == 5, "Dashboard source configuration did not reload")
+        old_runtime = sim.runtime_data
+        assert (await ws_call(hass, port, {**change, "sources": {**sources, "l3": None}}))["success"]
+        await wait_for(lambda: sim.state == ConfigEntryState.LOADED and sim.runtime_data is not old_runtime
+                       and value(totals["l3"]) == 0, "Dashboard source clearing failed")
+        print("Dashboard sources: registry identities, permissions, feedback rejection and saved settings passed.", flush=True)
+
         async def options(step):
             flow = await hass.config_entries.options.async_init(sim.entry_id, context={"source": "user"})
             assert flow["type"] == "menu", flow
@@ -116,7 +152,57 @@ async def run(directory):
         assert manager.state == ConfigEntryState.LOADED
         assert all(manager.data[f"current_{p}"] == totals[p] for p in PHASES)
         assert next(iter(manager.subentries.values())).data["setpoint"] == setpoint
-        print("Native config flow and real synchronization passed.", flush=True)
+        manager_snap = await ws_call(hass, port, {"type": "ev_load_manager/dashboard"})
+        manager_row = manager_snap["result"][0]
+        if "backend_version" in manager_row:
+            assert manager_row["simulator_outputs"] == totals
+            assert manager_row["phase_entities"] == totals
+            msg = {"type": "ev_load_manager/configure_sources", "entry": manager.entry_id, "sources": totals}
+            assert not (await ws_call(hass, port, {**msg, "sources": {**totals, "l1": "sensor.real_l1"}}))["success"]
+            assert (await ws_call(hass, port, msg))["success"]
+            await wait_for(lambda: manager.state == ConfigEntryState.LOADED
+                           and manager.runtime_data.controller._options()["current_l1"] == totals["l1"],
+                           "Manager source mapping failed")
+            old_ids = set(manager.subentries)
+            flow = await options("sync")
+            assert flow["type"] == "form" and not flow["errors"], flow
+            result = await hass.config_entries.options.async_configure(flow["flow_id"], {"confirm": True})
+            assert result["type"] == "create_entry", result
+            assert manager.state == ConfigEntryState.LOADED and set(manager.subentries) == old_ids
+        # Fixed edits in the manager are the single source of truth for the
+        # virtual breaker (including backward compatibility with manager 0.5.2).
+        await wait_for(lambda: sim.runtime_data.limit_status == "manager", "Manager limits not connected")
+        assert sim.runtime_data.parking.limits == dict.fromkeys(PHASES, 60)
+        limit_msg = {"type": "ev_load_manager/manual", "entry": manager.entry_id,
+                     "kind": "limit", "target": "l1", "value": 54}
+        assert (await ws_call(hass, port, limit_msg))["success"]
+        await wait_for(lambda: sim.runtime_data.parking.limits["l1"] == 54, "Fixed manager limit not propagated")
+        assert sim.runtime_data.parking.limits["l2"] == 60
+        assert (await ws_call(hass, port, {**limit_msg, "value": 60}))["success"]
+        await wait_for(lambda: sim.runtime_data.parking.limits["l1"] == 60, "Fixed limit restoration failed")
+        if "limit_candidates" in manager_row:
+            hass.states.async_set("sensor.shared_limit", 60000, {"unit_of_measurement": "mA", "device_class": "current"})
+            old_runtime = manager.runtime_data
+            msg = {"type": "ev_load_manager/configure_limit_source", "entry": manager.entry_id,
+                   "entity": "sensor.shared_limit"}
+            assert not (await ws_call(hass, port, msg, admin=False))["success"]
+            assert (await ws_call(hass, port, msg))["success"]
+            await wait_for(lambda: manager.state == ConfigEntryState.LOADED and
+                           manager.runtime_data is not old_runtime and sim.runtime_data.limit_status == "manager",
+                           "Dynamic source reload failed")
+            assert not (await ws_call(hass, port, limit_msg))["success"]
+            hass.states.async_set("sensor.shared_limit", 52000, {"unit_of_measurement": "mA"})
+            await wait_for(lambda: sim.runtime_data.parking.limits == dict.fromkeys(PHASES, 52),
+                           "Dynamic limit did not reach simulator")
+            assert manager.runtime_data.controller._state()[1] == dict.fromkeys(PHASES, 52)
+            hass.states.async_set("sensor.shared_limit", "unavailable", {"unit_of_measurement": "mA"})
+            await wait_for(lambda: sim.runtime_data.parking.limits == dict.fromkeys(PHASES),
+                           "Unavailable limit silently fell back to fixed value")
+            assert manager.runtime_data.controller._state()[1] == dict.fromkeys(PHASES)
+            hass.states.async_set("sensor.shared_limit", 60000, {"unit_of_measurement": "mA"})
+            await wait_for(lambda: sim.runtime_data.parking.limits == dict.fromkeys(PHASES, 60),
+                           "Dynamic limit recovery failed")
+        print("Native configuration, real synchronization and shared fixed/entity limits passed.", flush=True)
 
         await hass.services.async_call("select", "select_option",
                                        {"entity_id": command, "option": "Charging"}, blocking=True)
@@ -129,7 +215,17 @@ async def run(directory):
         await wait_for(lambda: value(totals["l1"]) <= 60.5, "Combined overload not corrected")
         assert value("sensor.real_l1") == 50 and value("sensor.real_l2") == 10
         assert not sim.runtime_data.parking.tripped
-        print("Automatic regulation with a real-input variation passed.", flush=True)
+        if "limit_candidates" in manager_row:
+            # No change in measured background; lowering the source must
+            # trigger a new correction and alter both dashboard thresholds.
+            old_setpoint = value(setpoint)
+            hass.states.async_set("sensor.shared_limit", 57000, {"unit_of_measurement": "mA"})
+            await wait_for(lambda: sim.runtime_data.parking.limits["l1"] == 57, "Dynamic limit not propagated")
+            await wait_for(lambda: value(setpoint) < old_setpoint, "Entity limit change did not launch regulation")
+            await wait_for(lambda: value(totals["l1"]) <= 57.5, "Dynamic overload not corrected")
+            hass.states.async_set("sensor.shared_limit", 60000, {"unit_of_measurement": "mA"})
+            await wait_for(lambda: sim.runtime_data.parking.limits["l1"] == 60, "Limit recovery failed")
+        print("Automatic regulation with real-input and dynamic limit variation passed.", flush=True)
 
         real("l1", "unavailable")
         await wait_for(lambda: hass.states.get(totals["l1"]).attributes.get("source_status") == "retained",
@@ -217,7 +313,7 @@ async def run(directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ev-simulator-ha-smoke-") as directory:
         path = Path(directory)
-        prepare_config(path)
+        port = prepare_config(path)
         # Load both integrations from the temporary HA installation, not the
         # current repository's custom_components namespace.
         sys.path.insert(0, str(path))
@@ -229,6 +325,6 @@ if __name__ == "__main__":
             loopback = ifaddr.Adapter("lo", "lo", [ifaddr.IP("127.0.0.1", 8, "lo")], index=1)
             with (patch("ifaddr.get_adapters", return_value=[loopback]),
                   patch("homeassistant.components.network.util.async_get_source_ip", return_value="127.0.0.1")):
-                asyncio.run(run(path))
+                asyncio.run(run(path, port))
         else:
-            asyncio.run(run(path))
+            asyncio.run(run(path, port))
