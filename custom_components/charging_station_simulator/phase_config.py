@@ -6,14 +6,21 @@ from .const import DOMAIN
 
 
 def current_candidates(hass):
-    """Offer external current sensors, excluding feedback from this integration."""
+    """External sensors with a real current unit, including unavailable sensors
+    whose registered unit is still known. Never infer A from an arbitrary number.
+    """
     registry = er.async_get(hass)
-    return sorted(
-        state.entity_id for state in hass.states.async_all("sensor")
-        if (state.attributes.get("device_class") == "current"
-            or str(state.attributes.get("unit_of_measurement", "")).lower() in ("a", "ma", "ka"))
-        and (not (entity := registry.async_get(state.entity_id)) or entity.platform != DOMAIN)
-    )
+    result = []
+    for state in hass.states.async_all("sensor"):
+        entity = registry.async_get(state.entity_id)
+        if entity is not None and entity.platform == DOMAIN:
+            continue
+        unit = state.attributes.get("unit_of_measurement")
+        if unit is None and entity is not None:
+            unit = entity.unit_of_measurement
+        if str(unit or "").strip().lower() in ("a", "ma", "ka"):
+            result.append(state.entity_id)
+    return sorted(result)
 
 
 def output_entities(hass, entry):
@@ -30,7 +37,7 @@ def source_options(hass, entry, sources):
     from .config_flow import _validate_sources
 
     values = {source_key(p): sources[p] or None for p in PHASES}
-    if _validate_sources(hass, values):
+    if _validate_sources(hass, values, entry.runtime_data.real_sources):
         raise ValueError("Choisir des capteurs de courant externes au simulateur.")
     candidates = set(current_candidates(hass))
     configured = entry.runtime_data.real_sources

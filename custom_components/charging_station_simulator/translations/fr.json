@@ -23,7 +23,7 @@
       }
     },
     "error": {
-      "invalid_source": "Choisir un capteur externe au simulateur pour éviter une boucle de calcul."
+      "invalid_source": "Choisir un capteur d’intensité externe au simulateur (A, mA ou kA) pour éviter une boucle de calcul."
     }
   },
   "options": {
@@ -69,7 +69,7 @@
       "manager_missing": "L'intégration Pilotage recharge VE est introuvable. Installe-la d'abord.",
       "entities_missing": "Certaines entités virtuelles ne sont pas encore enregistrées dans Home Assistant.",
       "sync_failed": "La synchronisation a échoué. Consulte les journaux Home Assistant.",
-      "invalid_source": "Choisir un capteur externe au simulateur pour éviter une boucle de calcul."
+      "invalid_source": "Choisir un capteur d’intensité externe au simulateur (A, mA ou kA) pour éviter une boucle de calcul."
     }
   },
   "entity": {

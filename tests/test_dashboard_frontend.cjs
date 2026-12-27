@@ -16,6 +16,14 @@ const { chromium } = require("playwright");
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
     await page.setContent('<style>body{margin:0}aside{width:252px;position:fixed;inset:0 auto 0 0}article{margin-left:252px}</style><aside>Home Assistant</aside><article></article>');
+    // Stub only the host API of HA's native controls for dashboard command tests.
+    // The real search, number field and mode toggle are tested in the HA browser smoke test.
+    await page.evaluate(()=>{
+      customElements.define("ha-entity-picker",class extends HTMLElement {connectedCallback(){this.style.minHeight="20px";}});
+      customElements.define("ha-selector",class extends HTMLElement {connectedCallback(){this.style.minHeight="20px";}});
+    });
+    const setNative=(locator,value)=>locator.evaluate((el,v)=>el.dispatchEvent(new CustomEvent("value-changed",{detail:{value:v},bubbles:true,composed:true})),value);
+    const nativeValue=locator=>locator.evaluate(el=>el.value);
     await page.addScriptTag({path: path.resolve(__dirname, "../custom_components/charging_station_simulator/frontend/panel.js"), type:"module"});
     await page.evaluate(()=>customElements.whenDefined("charging-station-simulator-panel"));
     await page.evaluate(version => {
@@ -28,7 +36,7 @@ const { chromium } = require("playwright");
       }));
       const entry = {id:"test",name:"Parking simulé",rows,time_factor:10,
         backend_version: version,
-        source_candidates:["sensor.lixee_irms1","sensor.lixee_irms2","sensor.lixee_irms3","sensor.lixee_other"],
+        source_candidates:["sensor.lixee_irms1","sensor.lixee_irms2","sensor.lixee_irms3","sensor.lixee_other",...Array.from({length:500},(_,i)=>"sensor.current_"+i)],
         output_entities:{l1:"sensor.ev_sim_total_l1",l2:"sensor.ev_sim_total_l2",l3:"sensor.ev_sim_total_l3"},
         totals:{l1:12.5,l2:16,l3:null},limits:{l1:100,l2:100,l3:100},tripped:false,power_kw:0,
         real_currents:{l1:12.5,l2:16,l3:null},simulated_currents:{l1:0,l2:0,l3:0},
@@ -41,6 +49,10 @@ const { chromium } = require("playwright");
       if (!(panel instanceof customElements.get("charging-station-simulator-panel")) || !panel.shadowRoot)
         throw new Error("Custom panel construction failed");
       panel.hass = {
+        states:{
+          "sensor.lixee_other":{attributes:{friendly_name:"Intensité garage secondaire",unit_of_measurement:"A"}},
+          "sensor.temperature":{attributes:{friendly_name:"Température",unit_of_measurement:"°C"}}
+        },
         callWS: async msg => {
           if (msg.type.endsWith("/dashboard")) {
             const payload=structuredClone(entry);
@@ -78,18 +90,23 @@ const { chromium } = require("playwright");
     await page.getByText("Interface et moteur non synchronisés",{exact:false}).waitFor();
     assert.equal(await page.locator("tbody tr").count(),20);
     assert.ok(await page.getByRole("button",{name:"Random",exact:true}).isDisabled());
-    assert.ok(await page.getByRole("combobox",{name:"Capteur réel L1",exact:true}).isDisabled());
+    const source=page.locator("ha-entity-picker").first();
+    assert.ok(await source.evaluate(el=>el.disabled));
     await page.evaluate(()=>window.legacy=false);
-    await page.waitForFunction(()=>!document.querySelector("charging-station-simulator-panel").shadowRoot.querySelector('[aria-label="Capteur réel L1"]').disabled);
-    const source=page.getByRole("combobox",{name:"Capteur réel L1",exact:true});
-    assert.equal(await source.inputValue(),"sensor.lixee_irms1");
+    await page.waitForFunction(()=>!document.querySelector("charging-station-simulator-panel").shadowRoot.querySelector("ha-entity-picker").disabled);
+    assert.equal(await nativeValue(source),"sensor.lixee_irms1");
     assert.ok(await page.getByText("Sortie pilotage : sensor.ev_sim_total_l1",{exact:true}).isVisible());
-    await source.selectOption("sensor.lixee_other");
+    assert.equal(await source.evaluate(el=>el.includeEntities.length),504);
+    assert.equal(await source.evaluate(el=>el.allowCustomEntity),false);
+    assert.equal(await source.evaluate(el=>el.entityFilter({entity_id:"sensor.temperature"})),false);
+    await setNative(source,"sensor.temperature");
+    assert.equal(await nativeValue(source),"sensor.lixee_irms1");
+    await setNative(source,"sensor.lixee_other");
     await page.waitForTimeout(1700);
-    assert.equal(await source.inputValue(),"sensor.lixee_other");
+    assert.equal(await nativeValue(source),"sensor.lixee_other");
     await page.getByRole("button",{name:"Enregistrer les sources",exact:true}).click();
     await page.waitForFunction(()=>window.entry.source_entities.l1==="sensor.lixee_other");
-    await source.selectOption("sensor.lixee_irms1");
+    await setNative(source,"sensor.lixee_irms1");
     await page.getByRole("button",{name:"Enregistrer les sources",exact:true}).click();
     await page.waitForFunction(()=>window.entry.source_entities.l1==="sensor.lixee_irms1");
     assert.ok(await page.getByText("v"+version,{exact:true}).isVisible());

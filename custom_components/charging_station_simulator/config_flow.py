@@ -7,9 +7,10 @@ from homeassistant.helpers import entity_registry as er, selector
 from .const import DOMAIN
 from .model import DEFAULT_TIME_FACTOR
 from .background import PHASES, source_key
+from .phase_config import current_candidates
 
 
-def _schema(values=None):
+def _schema(hass, values=None):
     d = values or {}
     fields = {
         vol.Required("name", default=d.get("name", "Parking simulé")): str,
@@ -21,25 +22,29 @@ def _schema(values=None):
             vol.All(vol.Coerce(float), vol.Range(min=1, max=3600)),
         vol.Required("seed", default=d.get("seed", 12345)): vol.Coerce(int),
     }
+    candidates = current_candidates(hass)
     for phase in PHASES:
         key = source_key(phase)
         # Suggested value rather than a default allows clearing a sensor.
         fields[vol.Optional(key, description={"suggested_value": d[key]} if d.get(key) else {})] = \
-            selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
+            selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor", include_entities=candidates, **({} if candidates else {"device_class": "current"})))
     return vol.Schema(fields)
 
 
-def _validate_sources(hass, values):
+def _validate_sources(hass, values, previous=None):
     """Exclude direct feedback from the simulator's own virtual sensors."""
     registry = er.async_get(hass)
     errors = {}
+    candidates = set(current_candidates(hass))
+    previous = previous or {}
     for phase in PHASES:
         key = source_key(phase)
         entity_id = values.get(key)
         if not entity_id:
             continue
         entity = registry.async_get(entity_id)
-        if not entity_id.startswith("sensor.") or (entity is not None and entity.platform == DOMAIN):
+        if (not entity_id.startswith("sensor.") or (entity is not None and entity.platform == DOMAIN)
+                or (entity_id not in candidates and entity_id != previous.get(phase))):
             errors[key] = "invalid_source"
     return errors
 
@@ -58,7 +63,7 @@ class ChargingStationSimulatorConfigFlow(config_entries.ConfigFlow, domain=DOMAI
             errors = _validate_sources(self.hass, user_input)
             if not errors:
                 return self.async_create_entry(title=user_input["name"], data=_settings(user_input))
-        return self.async_show_form(step_id="user", data_schema=_schema(user_input), errors=errors)
+        return self.async_show_form(step_id="user", data_schema=_schema(self.hass, user_input), errors=errors)
 
     @staticmethod
     @callback
@@ -76,11 +81,11 @@ class ChargingStationSimulatorOptionsFlow(config_entries.OptionsFlow):
         errors = {}
         data = {**self.config_entry.data, **self.config_entry.options}
         if user_input is not None:
-            errors = _validate_sources(self.hass, user_input)
+            errors = _validate_sources(self.hass, user_input, {p: data.get(source_key(p)) for p in PHASES})
             if not errors:
                 return self.async_create_entry(title="", data={**self.config_entry.options, **_settings(user_input)})
             data = _settings(user_input)
-        return self.async_show_form(step_id="settings", data_schema=_schema(data), errors=errors)
+        return self.async_show_form(step_id="settings", data_schema=_schema(self.hass, data), errors=errors)
 
     async def async_step_sync(self, user_input=None):
         """Preview and require explicit confirmation of the test import."""
