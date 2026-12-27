@@ -15,6 +15,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from .const import DOMAIN, PLATFORMS
 from .model import Parking
 from .background import retained_measurements, restore_measurements, source_entities
+from .shared_limits import bootstrap_limits, read_limits
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -24,9 +25,10 @@ class SimulationRuntime:
         self.hass = hass
         self.entry = entry
         config = {**entry.data, **entry.options}
+        self.standalone_limits = bootstrap_limits(config)
         self.parking = Parking(
             count=int(config["count"]), multiplier=float(config["time_factor"]),
-            limits={p: float(config[f"limit_{p}"]) for p in ("l1", "l2", "l3")},
+            limits=self.standalone_limits.copy(),
             trip_delay=float(config["trip_delay"]), seed=int(config["seed"]),
         )
         self.real_sources = source_entities(config)
@@ -34,6 +36,7 @@ class SimulationRuntime:
         self.parking.base_currents = dict.fromkeys(self.real_sources)
         self.source_status = {}
         self.refresh_background()
+        self.refresh_limits()
         self.rebuilding = False
         self.configured_multiplier = self.parking.multiplier
         self.store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_sessions")
@@ -89,6 +92,11 @@ class SimulationRuntime:
             self.hass.states, self.real_sources, self.parking.base_currents
         )
 
+    def refresh_limits(self):
+        self.parking.limits, self.limit_status, self.limit_manager = read_limits(
+            self.hass, self.entry, self.standalone_limits
+        )
+
     def update(self):
         async_dispatcher_send(self.hass, self.signal)
 
@@ -102,6 +110,7 @@ class SimulationRuntime:
                 now = loop.time()
                 # Bound wall-clock discontinuities (suspend/resume).
                 self.refresh_background()
+                self.refresh_limits()
                 self.parking.tick(min(now - last, 2.0))
                 last = now
                 self.update()

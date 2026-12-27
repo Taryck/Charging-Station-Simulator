@@ -10,14 +10,11 @@
           "time_factor": "Multiplicateur du temps pour l’énergie",
           "trip_delay": "Durée maximale de dépassement continu (s)",
           "seed": "Graine aléatoire",
-          "limit_l1": "Seuil de courant L1 (A)",
-          "limit_l2": "Seuil de courant L2 (A)",
-          "limit_l3": "Seuil de courant L3 (A)",
           "source_l1": "Capteur réel L1 (facultatif)",
           "source_l2": "Capteur réel L2 (facultatif)",
           "source_l3": "Capteur réel L3 (facultatif)"
         },
-        "description": "Choisir un capteur de courant réel par phase (facultatif). Le simulateur ajoute uniquement ses bornes virtuelles à cette mesure. Laisser vide pour une phase sans consommation réelle.",
+        "description": "Choisir un capteur de courant réel par phase (facultatif). Le simulateur ajoute uniquement ses bornes virtuelles à cette mesure. Laisser vide pour une phase sans consommation réelle. La limite de courant est réglée dans Pilotage VE après synchronisation.",
         "data_description": {
           "source_l1": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur.",
           "source_l2": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur.",
@@ -49,14 +46,11 @@
           "time_factor": "Multiplicateur du temps pour l’énergie",
           "trip_delay": "Durée maximale de dépassement continu (s)",
           "seed": "Graine aléatoire",
-          "limit_l1": "Seuil de courant L1 (A)",
-          "limit_l2": "Seuil de courant L2 (A)",
-          "limit_l3": "Seuil de courant L3 (A)",
           "source_l1": "Capteur réel L1 (facultatif)",
           "source_l2": "Capteur réel L2 (facultatif)",
           "source_l3": "Capteur réel L3 (facultatif)"
         },
-        "description": "Choisir un capteur de courant réel par phase (facultatif). Le simulateur ajoute uniquement ses bornes virtuelles à cette mesure. Laisser vide pour une phase sans consommation réelle.",
+        "description": "Choisir un capteur de courant réel par phase (facultatif). Le simulateur ajoute uniquement ses bornes virtuelles à cette mesure. Laisser vide pour une phase sans consommation réelle. La limite de courant est réglée dans Pilotage VE après synchronisation.",
         "data_description": {
           "source_l1": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur.",
           "source_l2": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur.",

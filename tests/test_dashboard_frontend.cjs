@@ -18,7 +18,7 @@ const { chromium } = require("playwright");
     await page.setContent('<style>body{margin:0}aside{width:252px;position:fixed;inset:0 auto 0 0}article{margin-left:252px}</style><aside>Home Assistant</aside><article></article>');
     await page.addScriptTag({path: path.resolve(__dirname, "../custom_components/charging_station_simulator/frontend/panel.js"), type:"module"});
     await page.evaluate(()=>customElements.whenDefined("charging-station-simulator-panel"));
-    await page.evaluate(() => {
+    await page.evaluate(version => {
       const rows = Array.from({length: 20}, (_, i) => ({
         id: i + 1, name: String(i + 1).padStart(2, "0"), mode: "tri",
         demand: 16, setpoint: 16, actual: 0, target: 10, remaining: 10,
@@ -27,10 +27,14 @@ const { chromium } = require("playwright");
         currents: {l1:0,l2:0,l3:0}, power_kw: 0
       }));
       const entry = {id:"test",name:"Parking simulé",rows,time_factor:10,
+        backend_version: version,
+        source_candidates:["sensor.lixee_irms1","sensor.lixee_irms2","sensor.lixee_irms3","sensor.lixee_other"],
+        output_entities:{l1:"sensor.ev_sim_total_l1",l2:"sensor.ev_sim_total_l2",l3:"sensor.ev_sim_total_l3"},
         totals:{l1:12.5,l2:16,l3:null},limits:{l1:100,l2:100,l3:100},tripped:false,power_kw:0,
         real_currents:{l1:12.5,l2:16,l3:null},simulated_currents:{l1:0,l2:0,l3:0},
         source_entities:{l1:"sensor.lixee_irms1",l2:"sensor.lixee_irms2",l3:"sensor.lixee_irms3"},
         source_status:{l1:"live",l2:"live",l3:"missing"}};
+      window.legacy=true;
       window.commands = [];
       window.entry = entry;
       const panel = document.createElement("charging-station-simulator-panel");
@@ -38,7 +42,14 @@ const { chromium } = require("playwright");
         throw new Error("Custom panel construction failed");
       panel.hass = {
         callWS: async msg => {
-          if (msg.type.endsWith("/dashboard")) return structuredClone([entry]);
+          if (msg.type.endsWith("/dashboard")) {
+            const payload=structuredClone(entry);
+            if(window.legacy)for(const key of ["backend_version","source_candidates","output_entities","source_entities","source_status","real_currents","simulated_currents"])delete payload[key];
+            return [payload];
+          }
+          if (msg.type.endsWith("/configure_sources")) {
+            window.commands.push(msg);entry.source_entities=msg.sources;return {};
+          }
           window.commands.push(msg);
           if (msg.action === "time_factor") entry.time_factor = msg.time_factor;
           if (msg.action === "random_parking") {
@@ -62,8 +73,25 @@ const { chromium } = require("playwright");
         }
       };
       document.querySelector("article").append(panel);
-    });
+    },version);
     await page.getByText("Parking simulé").waitFor();
+    await page.getByText("Interface et moteur non synchronisés",{exact:false}).waitFor();
+    assert.equal(await page.locator("tbody tr").count(),20);
+    assert.ok(await page.getByRole("button",{name:"Random",exact:true}).isDisabled());
+    assert.ok(await page.getByRole("combobox",{name:"Capteur réel L1",exact:true}).isDisabled());
+    await page.evaluate(()=>window.legacy=false);
+    await page.waitForFunction(()=>!document.querySelector("charging-station-simulator-panel").shadowRoot.querySelector('[aria-label="Capteur réel L1"]').disabled);
+    const source=page.getByRole("combobox",{name:"Capteur réel L1",exact:true});
+    assert.equal(await source.inputValue(),"sensor.lixee_irms1");
+    assert.ok(await page.getByText("Sortie pilotage : sensor.ev_sim_total_l1",{exact:true}).isVisible());
+    await source.selectOption("sensor.lixee_other");
+    await page.waitForTimeout(1700);
+    assert.equal(await source.inputValue(),"sensor.lixee_other");
+    await page.getByRole("button",{name:"Enregistrer les sources",exact:true}).click();
+    await page.waitForFunction(()=>window.entry.source_entities.l1==="sensor.lixee_other");
+    await source.selectOption("sensor.lixee_irms1");
+    await page.getByRole("button",{name:"Enregistrer les sources",exact:true}).click();
+    await page.waitForFunction(()=>window.entry.source_entities.l1==="sensor.lixee_irms1");
     assert.ok(await page.getByText("v"+version,{exact:true}).isVisible());
     assert.equal(await page.getByRole("link",{name:"Paramétrage"}).getAttribute("href"),"/config/integrations/integration/charging_station_simulator");
     const l1 = page.locator('.metric[data-phase="l1"]');

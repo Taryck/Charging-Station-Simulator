@@ -22,8 +22,6 @@ def _schema(values=None):
         vol.Required("seed", default=d.get("seed", 12345)): vol.Coerce(int),
     }
     for phase in PHASES:
-        fields[vol.Required(f"limit_{phase}", default=d.get(f"limit_{phase}", 60))] = \
-            vol.All(vol.Coerce(float), vol.Range(min=1, max=10000))
         key = source_key(phase)
         # Suggested value rather than a default allows clearing a sensor.
         fields[vol.Optional(key, description={"suggested_value": d[key]} if d.get(key) else {})] = \
@@ -80,7 +78,7 @@ class ChargingStationSimulatorOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             errors = _validate_sources(self.hass, user_input)
             if not errors:
-                return self.async_create_entry(title="", data=_settings(user_input))
+                return self.async_create_entry(title="", data={**self.config_entry.options, **_settings(user_input)})
             data = _settings(user_input)
         return self.async_show_form(step_id="settings", data_schema=_schema(data), errors=errors)
 
