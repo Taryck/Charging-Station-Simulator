@@ -8,6 +8,7 @@
           "name": "Parking name",
           "count": "Number of charging stations",
           "time_factor": "Energy time multiplier",
+          "telemetry_interval": "Measurement publication interval",
           "trip_delay": "Maximum continuous overload duration (s)",
           "seed": "Random seed",
           "source_l1": "Real current sensor L1 (optional)",
@@ -16,6 +17,7 @@
         },
         "description": "Choose an optional measurement of real current for each phase. Simulator charger current is added to it. Leave blank for a phase without a real load. Configure the current limit in EV Load Manager after synchronization.",
         "data_description": {
+          "telemetry_interval": "Real seconds (default 30). Total currents on configured phases follow real sensor reports; other measurements follow this interval.",
           "source_l1": "Read-only current sensor in A, mA or kA. Do not select any simulator meter.",
           "source_l2": "Read-only current sensor in A, mA or kA. Do not select any simulator meter.",
           "source_l3": "Read-only current sensor in A, mA or kA. Do not select any simulator meter."
@@ -44,6 +46,7 @@
           "name": "Parking name",
           "count": "Number of charging stations",
           "time_factor": "Energy time multiplier",
+          "telemetry_interval": "Measurement publication interval",
           "trip_delay": "Maximum continuous overload duration (s)",
           "seed": "Random seed",
           "source_l1": "Real current sensor L1 (optional)",
@@ -52,6 +55,7 @@
         },
         "description": "Choose an optional measurement of real current for each phase. Simulator charger current is added to it. Leave blank for a phase without a real load. Configure the current limit in EV Load Manager after synchronization.",
         "data_description": {
+          "telemetry_interval": "Real seconds (default 30). Total currents on configured phases follow real sensor reports; other measurements follow this interval.",
           "source_l1": "Read-only current sensor in A, mA or kA. Do not select any simulator meter.",
           "source_l2": "Read-only current sensor in A, mA or kA. Do not select any simulator meter.",
           "source_l3": "Read-only current sensor in A, mA or kA. Do not select any simulator meter."

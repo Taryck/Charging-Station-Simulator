@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from homeassistant.components import panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 import voluptuous as vol
-from .const import DOMAIN, VERSION
+from .const import DOMAIN, VERSION, CONF_TELEMETRY_INTERVAL, MIN_TELEMETRY_INTERVAL, MAX_TELEMETRY_INTERVAL
 from .model import MODES
 from .dashboard_model import parking_snapshot, apply_action
 from homeassistant.exceptions import HomeAssistantError
@@ -22,6 +22,7 @@ async def register(hass, entry):
             websocket_api.async_register_command(hass, snapshot)
             websocket_api.async_register_command(hass, action)
             websocket_api.async_register_command(hass, configure_sources)
+            websocket_api.async_register_command(hass, configure_telemetry)
             websocket_api.async_register_command(hass, diagnostics)
             hass.data[KEY + "_registered"] = True
         await panel_custom.async_register_panel(hass, frontend_url_path=PATH, webcomponent_name=PATH+"-panel", module_url="/"+DOMAIN+"_static/panel.js?v="+VERSION, sidebar_title="Simulation VE", sidebar_icon="mdi:ev-station", require_admin=True, embed_iframe=False)
@@ -42,6 +43,7 @@ async def snapshot(hass, connection, msg):
         dict(id=entry.entry_id, name=entry.title, backend_version=VERSION,
              source_candidates=current_candidates(hass), output_entities=output_entities(hass, entry),
              limit_status=entry.runtime_data.limit_status, limit_manager=entry.runtime_data.limit_manager,
+             telemetry_interval=entry.runtime_data.publication.interval,
              command_events=list(entry.runtime_data.command_log.events)[-100:],
              **parking_snapshot(entry.runtime_data.parking, entry.runtime_data.real_sources, entry.runtime_data.source_status, entry.runtime_data.command_log.last))
         for entry in hass.data.get(KEY, {}).values()
@@ -123,6 +125,30 @@ async def configure_sources(hass, connection, msg):
     connection.send_result(msg["id"])
 
 @websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/configure_telemetry",
+    vol.Required("entry"): str,
+    vol.Required("interval"): vol.All(vol.Coerce(float), vol.Range(min=MIN_TELEMETRY_INTERVAL, max=MAX_TELEMETRY_INTERVAL)),
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def configure_telemetry(hass, connection, msg):
+    entry = hass.data.get(KEY, {}).get(msg["entry"])
+    if entry is None or entry.entry_id in hass.data.get(KEY + "_rebuilding", set()):
+        connection.send_error(msg["id"], "busy", "Parking indisponible.")
+        return
+    from .telemetry import validated_interval
+    try:
+        interval = validated_interval(msg["interval"])
+    except (TypeError, ValueError):
+        connection.send_error(msg["id"], "invalid", "Intervalle de publication invalide.")
+        return
+    # Apply immediately; the native options listener persists/reloads normally.
+    entry.runtime_data.publication.interval = interval
+    hass.config_entries.async_update_entry(entry, options={**entry.options, CONF_TELEMETRY_INTERVAL: interval})
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({
     vol.Required("type"): DOMAIN + "/diagnostics",
     vol.Required("entry"): str,
 })
@@ -136,6 +162,7 @@ async def diagnostics(hass, connection, msg):
     runtime = entry.runtime_data
     connection.send_result(msg["id"], {
         "version": VERSION, "name": entry.title, "exported_at": datetime.now(timezone.utc).isoformat(),
+        "telemetry_interval": runtime.publication.interval,
         "snapshot": parking_snapshot(runtime.parking, runtime.real_sources,
                                      runtime.source_status, runtime.command_log.last),
         "sessions": runtime.session_data(),

@@ -10,13 +10,16 @@ from .model import Charger
 from .command_log import CommandLog
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_state_change_event, async_track_state_report_event
+from homeassistant.helpers import entity_registry as er
 
-from .const import DOMAIN, PLATFORMS
+from .const import DOMAIN, PLATFORMS, CONF_TELEMETRY_INTERVAL, DEFAULT_TELEMETRY_INTERVAL, LIVE_READERS_KEY
 from .model import Parking
 from .background import retained_measurements, restore_measurements, source_entities
 from .shared_limits import bootstrap_limits, read_limits
+from .telemetry import PublicationSchedule, live_reading
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,6 +48,16 @@ class SimulationRuntime:
         self.scenario = "balanced"
         self.command_log = CommandLog()
         self.signal = f"{DOMAIN}_{entry.entry_id}_updated"
+        self.telemetry_signal = self.signal + "_telemetry"
+        self.live_signal = self.signal + "_live"
+        self.publication = PublicationSchedule(
+            self.real_sources, config.get(CONF_TELEMETRY_INTERVAL, DEFAULT_TELEMETRY_INTERVAL),
+            hass.loop.time()
+        )
+        self.source_listeners = []
+        self._control_state = None
+        self.registry = er.async_get(hass)
+
 
     def session_data(self):
         return {
@@ -102,8 +115,67 @@ class SimulationRuntime:
             self.hass, self.entry, self.standalone_limits
         )
 
+    def phase_signal(self, phase):
+        return self.telemetry_signal + "_" + phase
+
+    def control_state(self):
+        return (self.parking.tripped, tuple((c.state, c.setpoint, c.mode, c.starting_current,
+                                           c.target_kwh, c.hardware_min, c.hardware_max)
+                                          for c in self.parking.chargers))
+
     def update(self):
+        # Commands and discrete state transitions are acknowledged immediately.
+        # Neither an edit nor a physics tick flushes the measurement entities.
+        self._control_state = self.control_state()
         async_dispatcher_send(self.hass, self.signal)
+        async_dispatcher_send(self.hass, self.live_signal)
+
+    def publish_measurements(self, now):
+        if self.publication.periodic_due(now):
+            async_dispatcher_send(self.hass, self.telemetry_signal)
+            for phase in self.publication.periodic_phases():
+                async_dispatcher_send(self.hass, self.phase_signal(phase))
+
+    @callback
+    def _source_reported(self, event):
+        phases = self.publication.reported_phases(event.data["entity_id"])
+        if not phases:
+            return
+        self.refresh_background()
+        # state_changed and state_reported are disjoint: one write per report,
+        # even when a meter reports an unchanged reading.
+        for phase in phases:
+            async_dispatcher_send(self.hass, self.phase_signal(phase))
+        async_dispatcher_send(self.hass, self.live_signal)
+
+    def start_publication(self):
+        sources = list(set(filter(None, self.real_sources.values())))
+        if sources:
+            self.source_listeners = [
+                async_track_state_change_event(self.hass, sources, self._source_reported),
+                async_track_state_report_event(self.hass, sources, self._source_reported),
+            ]
+        self._control_state = self.control_state()
+        self.publication.last = self.hass.loop.time()
+        self.hass.data.setdefault(LIVE_READERS_KEY, {})[self.entry.entry_id] = self
+
+    def stop_publication(self):
+        for remove in self.source_listeners:
+            remove()
+        self.source_listeners.clear()
+        self.hass.data.get(LIVE_READERS_KEY, {}).pop(self.entry.entry_id, None)
+
+    def read_live(self, entity_id):
+        """Read only registry entities belonging to this exact simulated parking."""
+        if not entity_id:
+            return None
+        entity = self.registry.async_get(entity_id)
+        prefix = self.entry.entry_id + "_"
+        if (entity is None or entity.platform != DOMAIN or entity.config_entry_id != self.entry.entry_id
+                or entity.disabled_by is not None or not entity.unique_id.startswith(prefix)):
+            return None
+        return live_reading(self.parking, entity.unique_id[len(prefix):], entity_id.split(".", 1)[0])
+
 
     async def run(self):
         loop = asyncio.get_running_loop()
@@ -122,7 +194,11 @@ class SimulationRuntime:
                     with self.command_log.receive("automatic", "breaker_trip", self.parking.totals()):
                         pass
                 last = now
-                self.update()
+                if self.control_state() != self._control_state:
+                    self.update()
+                else:
+                    async_dispatcher_send(self.hass, self.live_signal)
+                self.publish_measurements(now)
                 if now - last_save >= 5:
                     await self.store.async_save(self.session_data())
                     last_save = now
@@ -135,6 +211,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     await runtime.restore()
     entry.runtime_data = runtime
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    runtime.start_publication()
     runtime.task = hass.async_create_task(runtime.run(), f"{DOMAIN} tick")
     entry.async_on_unload(entry.add_update_listener(_entry_updated))
     from .dashboard import register
@@ -148,6 +225,7 @@ async def _entry_updated(hass, entry):
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
     runtime = entry.runtime_data
+    runtime.stop_publication()
     if runtime.task is not None:
         runtime.task.cancel()
         with suppress(asyncio.CancelledError):

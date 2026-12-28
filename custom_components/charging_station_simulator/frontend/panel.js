@@ -1,5 +1,5 @@
 const DOMAIN = "charging_station_simulator";
-const VERSION = "0.4.4";
+const VERSION = "0.4.5";
 const CONFIG_URL = "/config/integrations/integration/charging_station_simulator";
 const STATES = {idle: "À l’arrêt", charging: "En charge", stopping: "Arrêt en cours", complete: "Terminée"};
 const MODES = {tri: "Triphasé", l1: "Mono · L1", l2: "Mono · L2", l3: "Mono · L3"};
@@ -321,6 +321,8 @@ class Dashboard extends HTMLElement {
         await this._hass.callWS({type: DOMAIN + "/configure_sources", entry, ...extra});
         const section = this.sections.get(entry);
         if (section) {section.sourceDirty = false;section.sourceSignature = null;}
+      } else if (action === "configure_telemetry") {
+        await this._hass.callWS({type: DOMAIN + "/configure_telemetry", entry, ...extra});
       } else {
         await this._hass.callWS({type: DOMAIN + "/action", entry, action,
           ...(charger === undefined ? {} : {charger}), ...extra});
@@ -380,7 +382,7 @@ class Dashboard extends HTMLElement {
     settings.href = CONFIG_URL;
     const sourceCard = node(root,"div","","table-card source-card");
     node(sourceCard,"h2","Sources de courant réel");
-    node(sourceCard,"p","Capteurs LiXee (A) + consommation simulée = courants totaux transmis au pilotage.","status");
+    node(sourceCard,"p","Capteurs réels (A) + consommation simulée. Chaque sortie configurée suit les rapports de son capteur réel.","status");
     const sourceWarning = node(sourceCard,"p","","source-warning");
     const sourceGrid = node(sourceCard,"div","","source-grid");
     const sourceFields = {};
@@ -396,6 +398,12 @@ class Dashboard extends HTMLElement {
       this.command(entry.id,"configure_sources",undefined,{sources:Object.fromEntries(
         Object.entries(sourceFields).map(([p,f])=>[p,f.select.value||null]))});
     },"primary");
+    const telemetry = node(sourceCard,"div","","factor");
+    telemetry.style.marginTop="12px";
+    node(telemetry,"label","Intervalle de publication HA");
+    const interval = this.numeric(telemetry,"Intervalle de publication des mesures (s)","s",1,3600,1,
+      value=>this.command(entry.id,"configure_telemetry",undefined,{interval:value}));
+    node(telemetry,"small","Secondes réelles · courants sans source réelle, mesures des bornes et énergie. Pilotage et dashboard restent en direct.");
     const toolbar = node(root, "div", "", "toolbar");
     const actions = node(toolbar, "div", "", "actions");
     const start = this.button(actions, "Exécuter", "Démarrer ou reprendre toutes les bornes à l’arrêt", () => this.command(entry.id, "start"), "primary");
@@ -477,7 +485,7 @@ class Dashboard extends HTMLElement {
     node(commandsHeader,"h3","Journal des commandes reçues");
     const commandLog=node(commands,"div","","command-log");
     section = {root, title, status, start, stop, reset, time, factorHint, active, power, phases, body, count, random,commandLog,
-      versionLabel, sourceWarning, sourceFields, saveSources, sourceDirty:false, serverCount:entry.rows.length, rows:new Map()};
+      versionLabel, sourceWarning, sourceFields, saveSources, interval, sourceDirty:false, serverCount:entry.rows.length, rows:new Map()};
     return section;
   }
   createRow(section, entry, c) {
@@ -540,6 +548,8 @@ class Dashboard extends HTMLElement {
         field.output.textContent="Sortie pilotage : "+(e.output_entities?.[phase]||"non fournie");
       }
       s.saveSources.disabled=!sourceAPI||!s.sourceDirty;
+      s.interval.disabled=!sourceAPI || !Number.isFinite(e.telemetry_interval);
+      this.updateInput(s.interval,e.telemetry_interval??30);
       s.status.textContent = e.tripped ? "Disjoncteur virtuel déclenché" : e.rows.length + " bornes virtuelles · 230 V phase-neutre";
       s.status.classList.toggle("tripped", e.tripped);
       s.start.disabled = !e.rows.some(c => c.can_start) || e.rows.some(c => !c.configuration_locked && !c.can_start);

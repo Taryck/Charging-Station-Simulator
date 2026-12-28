@@ -33,9 +33,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Taryck/Pilotage-recharge-ve
-          # The paired regression requires the new manager (0.5.6 or later).
-          # Pin the tested manager 0.5.6 commit for reproducible paired tests.
-          ref: 98b11567856f136124d16fe57a4d66ab865b33c5
+          # Requires the linked live-reader interface in manager 0.5.7.
+          # Pin the exact manager commit for reproducible paired tests.
+          ref: 6f324090a404dca1a5b040f948ba04dc999f07c7
           path: manager-source
           persist-credentials: false
       - uses: actions/setup-python@v5

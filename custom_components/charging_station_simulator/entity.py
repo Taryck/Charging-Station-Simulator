@@ -14,10 +14,14 @@ class SimEntity:
         self._attr_name = None
         self._attr_suggested_object_id = f"ev_sim_{suffix}"
 
+    @property
+    def publication_signal(self):
+        return self.runtime.signal
+
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
         self.async_on_remove(async_dispatcher_connect(
-            self.hass, self.runtime.signal, self._updated
+            self.hass, self.publication_signal, self._updated
         ))
 
     @callback

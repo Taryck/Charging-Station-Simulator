@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import sqlite3
 import sys
 import tempfile
 from unittest.mock import patch
@@ -52,6 +53,7 @@ http:
 frontend:
 lovelace:
 recorder:
+  commit_interval: 1
 """, encoding="utf-8")
     if os.environ.get("TEST_NATIVE_HA_BROWSER"):
         # Use the real frontend without running its first-launch wizard.
@@ -108,11 +110,11 @@ async def run(directory, port):
         real("l2", 10)
         hass.states.async_set("sensor.bad_current", 10, {"device_class":"current", "unit_of_measurement":"W"})
         hass.states.async_set("sensor.unitless", 10)
-        config = dict(name="Test", count=1, time_factor=10, trip_delay=60, seed=12345,
+        config = dict(name="Test", count=1, time_factor=10, trip_delay=60, seed=12345, telemetry_interval=30,
                       source_l1="sensor.real_l1", source_l2="sensor.real_l2")
         flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
         assert flow["type"] == "form" and {str(k) for k in flow["data_schema"].schema} >= {
-            "source_l1", "source_l2", "source_l3"}
+            "source_l1", "source_l2", "source_l3", "telemetry_interval"}
         assert not any(str(k).startswith("limit_") for k in flow["data_schema"].schema)
         result = await hass.config_entries.flow.async_configure(flow["flow_id"], config)
         assert result["type"] == "create_entry", result
@@ -132,11 +134,41 @@ async def run(directory, port):
         assert hass.states.get(totals["l1"]).attributes["source_entity"] == "sensor.real_l1"
         assert "charging-station-simulator" in hass.data["frontend_panels"]
 
+        from homeassistant.components.recorder import get_instance
+
+        async def recorded_attributes(entity_id):
+            await get_instance(hass).async_block_till_done()
+            def query():
+                with sqlite3.connect(directory / "home-assistant_v2.db") as db:
+                    return [json.loads(row[0]) for row in db.execute(
+                        "SELECT a.shared_attrs FROM states s "
+                        "JOIN states_meta m ON m.metadata_id=s.metadata_id "
+                        "JOIN state_attributes a ON a.attributes_id=s.attributes_id "
+                        "WHERE m.entity_id=?", (entity_id,))]
+            return await hass.async_add_executor_job(query)
+
+        parking_id = entity("sensor", "parking_status")
+        before_idle = hass.states.get(parking_id).last_updated
+        idle_rows = await recorded_attributes(parking_id)
+        assert idle_rows, "Recorder has not stored the initial parking status"
+        # Accelerate several publication intervals without advancing the
+        # model clock artificially. Idle status must not generate state rows.
+        for _ in range(3):
+            previous = hass.states.get(parking_id).last_reported
+            sim.runtime_data.publication.last -= 30
+            await wait_for(lambda: hass.states.get(parking_id).last_reported > previous,
+                           "Idle periodic refresh failed", seconds=3)
+        assert hass.states.get(parking_id).last_updated == before_idle
+        assert len(await recorded_attributes(parking_id)) == len(idle_rows)
+        assert all("elapsed_real_s" not in a and "totals_a" not in a for a in idle_rows)
+        print("Recorder: idle parking produces no new state rows; volatile attributes excluded.", flush=True)
+
         real("l3", 5)
         snap = await ws_call(hass, port, {"type": DOMAIN + "/dashboard"})
         row = snap["result"][0]
         version = json.loads((ROOT/"custom_components"/DOMAIN/"manifest.json").read_text())["version"]
         assert row["backend_version"] == version and row["output_entities"] == totals
+        assert row["telemetry_interval"] == 30
         assert all(c["remaining_real_seconds"] is None for c in row["rows"])
         assert hass.states.get(setpoint).attributes["step"] == .1
         assert "sensor.real_l3" in row["source_candidates"] and totals["l1"] not in row["source_candidates"]
@@ -240,15 +272,57 @@ async def run(directory, port):
                            "Dynamic limit recovery failed")
         print("Native configuration, real synchronization and shared fixed/entity limits passed.", flush=True)
 
+        interval_msg = {"type": DOMAIN+"/configure_telemetry", "entry": sim.entry_id, "interval": 30}
+        assert not (await ws_call(hass, port, interval_msg, admin=False))["success"]
+        assert not (await ws_call(hass, port, {**interval_msg, "interval": 0}))["success"]
+        old_runtime = sim.runtime_data
+        assert (await ws_call(hass, port, {**interval_msg, "interval": 60}))["success"]
+        await wait_for(lambda: sim.state == ConfigEntryState.LOADED and sim.runtime_data is not old_runtime
+                       and sim.runtime_data.publication.interval == 60, "Interval not saved")
+        assert sim.options["telemetry_interval"] == 60
+        runtime = sim.runtime_data
+        # The public entities must remain unchanged while the physical model
+        # and the linked controller continue using live measurements.
+        def live_total(p):
+            return sim.runtime_data.parking.totals()[p]
+        def breakdown(entity_id):
+            attrs = hass.states.get(entity_id).attributes
+            return attrs["real_current_a"] + attrs["simulated_current_a"]
+        before = hass.states.get(totals["l1"]).last_reported
+        before_l2 = hass.states.get(totals["l2"]).last_reported
+        before_charger = hass.states.get(charger).last_reported
+        energy_entity = entity("sensor", "borne_01_energy")
+        before_energy = hass.states.get(energy_entity).last_reported
         await hass.services.async_call("select", "select_option",
                                        {"entity_id": command, "option": "Charging"}, blocking=True)
-        await wait_for(lambda: value(charger) > 15, "Simulated charger did not ramp up")
-        assert math.isclose(value(totals["l1"]), 12 + value(charger), abs_tol=.005)
+        await wait_for(lambda: runtime.parking.chargers[0].current()["l1"] > 15,
+                       "Simulated charger did not ramp up", seconds=20)
+        assert value(totals["l1"]) == 12
+        assert hass.states.get(totals["l1"]).last_reported == before
+        assert hass.states.get(totals["l2"]).last_reported == before_l2
+        assert hass.states.get(charger).last_reported == before_charger
+        assert hass.states.get(energy_entity).last_reported == before_energy
+        assert manager.runtime_data.controller._state()[0]["l1"] == live_total("l1")
+        # A report with the unchanged 12 A reading still emits exactly the
+        # matching total; the other two phases must not be emitted.
+        real("l1", 12000, "mA")
+        await wait_for(lambda: value(totals["l1"]) > 27, "Unchanged real reading did not publish")
+        assert math.isclose(value(totals["l1"]), breakdown(totals["l1"]), abs_tol=.005)
+        assert hass.states.get(totals["l2"]).last_reported == before_l2
+        after_l1 = hass.states.get(totals["l1"]).last_reported
+        # Exercise the actual periodic dispatcher without waiting 60 s.
+        runtime.publication.last -= 60
+        await wait_for(lambda: hass.states.get(charger).last_reported > before_charger
+                       and hass.states.get(energy_entity).last_reported > before_energy
+                       and value(totals["l3"]) > 15, "Periodic measurement publication failed")
+        assert hass.states.get(totals["l1"]).last_reported == after_l1
+        assert hass.states.get(totals["l2"]).last_reported == before_l2
+        print("Source-only total publication, same-value reports, independently paced telemetry and live control passed.", flush=True)
         # A rise in real consumption must cause the *actual* manager controller
         # to reduce the virtual charger, not modify the source entity.
         real("l1", 50)
         await wait_for(lambda: value(setpoint) < 16, "Manager did not reduce simulated current")
-        await wait_for(lambda: value(totals["l1"]) <= 60.5, "Combined overload not corrected")
+        await wait_for(lambda: live_total("l1") <= 60.5, "Combined overload not corrected")
         assert value("sensor.real_l1") == 50 and value("sensor.real_l2") == 10
         assert not sim.runtime_data.parking.tripped
         if "limit_candidates" in manager_row:
@@ -258,7 +332,7 @@ async def run(directory, port):
             hass.states.async_set("sensor.shared_limit", 57000, {"unit_of_measurement": "mA"})
             await wait_for(lambda: sim.runtime_data.parking.limits["l1"] == 57, "Dynamic limit not propagated")
             await wait_for(lambda: value(setpoint) < old_setpoint, "Entity limit change did not launch regulation")
-            await wait_for(lambda: value(totals["l1"]) <= 57.5, "Dynamic overload not corrected")
+            await wait_for(lambda: live_total("l1") <= 57.5, "Dynamic overload not corrected")
             hass.states.async_set("sensor.shared_limit", 60000, {"unit_of_measurement": "mA"})
             await wait_for(lambda: sim.runtime_data.parking.limits["l1"] == 60, "Limit recovery failed")
         diag_msg = {"type": DOMAIN+"/diagnostics", "entry": sim.entry_id}
@@ -267,12 +341,20 @@ async def run(directory, port):
         receipts = diag["sessions"]["command_log"]["events"]
         assert any(e["action"] == "setpoint" and e["source"] == "number" and e["accepted"] for e in receipts)
         assert diag["snapshot"]["rows"][0]["last_command"]["time"]
-        print("Automatic regulation, command receipts and diagnostic permissions passed.", flush=True)
+        manager_id = er.async_get(hass).async_get_entity_id("sensor", "ev_load_manager",
+                                                            f"{manager.entry_id}_installation_status")
+        assert hass.states.get(manager_id).attributes["recent_regulation_events"]
+        attrs = await recorded_attributes(manager_id)
+        assert attrs and all("recent_regulation_events" not in a and "pending_commands" not in a
+                             for a in attrs), "Audit duplicated in Recorder"
+        attrs = await recorded_attributes(totals["l1"])
+        assert attrs and all("simulated_current_a" not in a and "real_current_a" not in a for a in attrs)
+        print("Automatic regulation, command receipts, diagnostic permissions and Recorder exclusions passed.", flush=True)
 
         real("l1", "unavailable")
         await wait_for(lambda: hass.states.get(totals["l1"]).attributes.get("source_status") == "retained",
                        "The last measurement was not retained")
-        assert math.isclose(value(totals["l1"]), 50 + value(charger), abs_tol=.005)
+        assert math.isclose(value(totals["l1"]), breakdown(totals["l1"]), abs_tol=.005)
         assert math.isfinite(value(totals["l2"]))
         assert manager.runtime_data.controller._state()[0]["l1"] is not None
         # A reload while the real sensor is unavailable restores the same
@@ -280,12 +362,12 @@ async def run(directory, port):
         energy = sim.runtime_data.parking.chargers[0].delivered_kwh
         assert await hass.config_entries.async_reload(sim.entry_id)
         await wait_for(lambda: hass.states.get(totals["l1"]).attributes.get("source_status") == "retained"
-                       and math.isclose(value(totals["l1"]), 50 + value(charger), abs_tol=.005),
+                       and math.isclose(value(totals["l1"]), breakdown(totals["l1"]), abs_tol=.005),
                        "Last valid measurement lost on reload")
         assert sim.runtime_data.parking.chargers[0].delivered_kwh >= energy
         real("l1", 14)
         await wait_for(lambda: hass.states.get(totals["l1"]).attributes.get("source_status") == "live"
-                       and math.isclose(value(totals["l1"]), 14 + value(charger), abs_tol=.005),
+                       and math.isclose(value(totals["l1"]), breakdown(totals["l1"]), abs_tol=.005),
                        "Live sensor did not replace cached measurement")
         real("l1", "unavailable")
         await wait_for(lambda: hass.states.get(totals["l1"]).attributes.get("source_status") == "retained"

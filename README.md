@@ -9,6 +9,37 @@ Integration Home Assistant installable via HACS. **Aucune commande n'est envoyé
 3. Configurer le **nombre de bornes** (1–100, défaut 10), le multiplicateur de temps (défaut ×10), le temps maximum de dépassement (défaut 15 s) la graine aléatoire et, facultativement, un capteur de courant réel par phase.
 
 
+## 0.4.5 — Réduction du débit de télémétrie et du volume Recorder
+
+- **Intervalle de publication HA** : 30 secondes réelles par défaut (1 à
+  3 600 s), configurable dans le tableau de bord sous les sources de courant
+  ou dans les paramètres de l'intégration. Le facteur d'accélération du temps
+  ne modifie pas cette fréquence.
+- Avec une source réelle sur une phase, son capteur de sortie total
+  `total_l1`, `total_l2` ou `total_l3` est publié exclusivement à la réception
+  d'une nouvelle mesure de cette source (même si sa valeur est inchangée).
+  Chaque phase est indépendante. L'état initial est également publié au
+  chargement. Si la source devient indisponible, la dernière valeur valide
+  est conservée ; aucune publication périodique artificielle ne la remplace.
+- Sans source réelle sur une phase, le total est publié à l'intervalle choisi.
+  Les capteurs de courant par borne et d'énergie (kWh) suivent ce même
+  intervalle. La puissance (kW) du tableau de bord est calculée en direct ;
+  elle ne crée pas de capteur supplémentaire dans Recorder.
+- Les commandes, leurs accusés de réception et les transitions d'état sont
+  immédiats. La simulation reste calculée toutes les 0,5 s ; le tableau de
+  bord et le gestionnaire lié **0.5.7** lisent directement ce modèle, sans
+  créer d'états HA supplémentaires. Mettre à jour les deux intégrations
+  ensemble si le pilotage du parking simulé est utilisé.
+- Le capteur d'état du parking ne contient plus le compteur d'horloge qui
+  changeait même sans recharge. Le temps écoulé reste dans le diagnostic
+  JSON. Les attributs volatils (mesures dupliquées et détails de commande)
+  ne sont plus enregistrés par Recorder ; ils restent consultables en direct.
+- À 30 s, le nombre maximal de publications périodiques par mesure passe
+  de 7 200 à 120 par heure (facteur 60), hors chargement. La cadence des
+  totaux raccordés suit celle des capteurs réels. Le volume effectivement
+  économisé dépend des changements de valeur et du paramétrage Recorder.
+  Les anciennes données ne sont pas supprimées par cette mise à jour.
+
 ## 0.4.4 — Durée restante et précision des consignes
 
 - À côté de la progression énergétique, estimation du temps réel restant
