@@ -75,6 +75,7 @@ class StatusSensor(SimEntity, SensorEntity):
                 "setpoint_a": c.setpoint, "physical_current_a": round(c.actual, 3),
                 "hardware_min_a": c.hardware_min, "hardware_max_a": c.hardware_max,
                 "target_kwh": c.target_kwh, "delivered_kwh": round(c.delivered_kwh, 4),
+                "last_command": self.runtime.command_log.last.get(c.index),
                 "tapering": c.tapering,
                 "taper_elapsed_simulated_s": round(c._taper_elapsed or 0, 1)}
 

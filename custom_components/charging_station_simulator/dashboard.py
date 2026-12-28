@@ -1,4 +1,5 @@
 from pathlib import Path
+from datetime import datetime, timezone
 from homeassistant.components import panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 import voluptuous as vol
@@ -21,6 +22,7 @@ async def register(hass, entry):
             websocket_api.async_register_command(hass, snapshot)
             websocket_api.async_register_command(hass, action)
             websocket_api.async_register_command(hass, configure_sources)
+            websocket_api.async_register_command(hass, diagnostics)
             hass.data[KEY + "_registered"] = True
         await panel_custom.async_register_panel(hass, frontend_url_path=PATH, webcomponent_name=PATH+"-panel", module_url="/"+DOMAIN+"_static/panel.js?v="+VERSION, sidebar_title="Simulation VE", sidebar_icon="mdi:ev-station", require_admin=True, embed_iframe=False)
     entries[entry.entry_id] = entry
@@ -40,7 +42,8 @@ async def snapshot(hass, connection, msg):
         dict(id=entry.entry_id, name=entry.title, backend_version=VERSION,
              source_candidates=current_candidates(hass), output_entities=output_entities(hass, entry),
              limit_status=entry.runtime_data.limit_status, limit_manager=entry.runtime_data.limit_manager,
-             **parking_snapshot(entry.runtime_data.parking, entry.runtime_data.real_sources, entry.runtime_data.source_status))
+             command_events=list(entry.runtime_data.command_log.events)[-100:],
+             **parking_snapshot(entry.runtime_data.parking, entry.runtime_data.real_sources, entry.runtime_data.source_status, entry.runtime_data.command_log.last))
         for entry in hass.data.get(KEY, {}).values()
     ]
     connection.send_result(msg["id"], result)
@@ -80,7 +83,12 @@ async def action(hass, connection, msg):
             finally:
                 rebuilding.discard(entry.entry_id)
         else:
-            apply_action(runtime.parking, msg)
+            affected = [c for c in runtime.parking.chargers
+                        if msg["action"] in ("start", "stop", "edit")
+                        and ("charger" not in msg or msg["charger"] == c.index)]
+            with runtime.command_log.receive("dashboard", msg["action"],
+                                             {k: v for k,v in msg.items() if k not in ("id", "type", "entry")}, affected):
+                apply_action(runtime.parking, msg)
             runtime.update()
             await runtime.store.async_save(runtime.session_data())
     except (ValueError, HomeAssistantError) as err:
@@ -104,7 +112,8 @@ async def configure_sources(hass, connection, msg):
         connection.send_error(msg["id"], "busy", "Génération du parking en cours.")
         return
     try:
-        options = source_options(hass, entry, msg["sources"])
+        with entry.runtime_data.command_log.receive("dashboard", "configure_sources", msg["sources"]):
+            options = source_options(hass, entry, msg["sources"])
     except ValueError as err:
         connection.send_error(msg["id"], "invalid", str(err))
         return
@@ -112,3 +121,22 @@ async def configure_sources(hass, connection, msg):
     # factor and last measurements for unchanged sources.
     hass.config_entries.async_update_entry(entry, options=options)
     connection.send_result(msg["id"])
+
+@websocket_api.websocket_command({
+    vol.Required("type"): DOMAIN + "/diagnostics",
+    vol.Required("entry"): str,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def diagnostics(hass, connection, msg):
+    entry = hass.data.get(KEY, {}).get(msg["entry"])
+    if entry is None:
+        connection.send_error(msg["id"], "not_found", "Parking indisponible.")
+        return
+    runtime = entry.runtime_data
+    connection.send_result(msg["id"], {
+        "version": VERSION, "name": entry.title, "exported_at": datetime.now(timezone.utc).isoformat(),
+        "snapshot": parking_snapshot(runtime.parking, runtime.real_sources,
+                                     runtime.source_status, runtime.command_log.last),
+        "sessions": runtime.session_data(),
+    })

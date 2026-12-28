@@ -33,14 +33,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Taryck/Pilotage-recharge-ve
-          # Stable reference for manager 0.5.2.
-          ref: 5958363d2be4605a2a961d2943a960a0946e1116
+          # The paired regression requires the new manager (0.5.5 or later).
+          # Pin the exact manager source used by the paired regression.
+          ref: 09dd1c837798e368d42e2ecd35261b6e402edabb
           path: manager-source
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python -m pip install homeassistant==2025.12.5 home-assistant-frontend==20251203.3
+      - run: python -m pip install pytest homeassistant==2025.12.5 home-assistant-frontend==20251203.3
+      - name: Paired 20-station regression
+        run: CHARGING_SIMULATOR_PATH="$GITHUB_WORKSPACE" python -m pytest -q -s manager-source/tests/test_paired_simulator.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -49,3 +52,4 @@ jobs:
       - run: python tests/ha_smoke.py
         env:
           TEST_NATIVE_HA_BROWSER: '1'
+          TEST_PAIRED_LONG: '1'

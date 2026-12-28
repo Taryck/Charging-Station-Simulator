@@ -7,6 +7,7 @@ import logging
 from dataclasses import asdict, fields
 from homeassistant.helpers.storage import Store
 from .model import Charger
+from .command_log import CommandLog
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -42,6 +43,7 @@ class SimulationRuntime:
         self.store = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_sessions")
         self.task: asyncio.Task | None = None
         self.scenario = "balanced"
+        self.command_log = CommandLog()
         self.signal = f"{DOMAIN}_{entry.entry_id}_updated"
 
     def session_data(self):
@@ -55,6 +57,7 @@ class SimulationRuntime:
             "overload_elapsed": self.parking.overload_elapsed,
             "elapsed": self.parking.elapsed,
             "scenario": self.scenario,
+            "command_log": self.command_log.export(),
         }
 
     async def restore(self):
@@ -86,6 +89,8 @@ class SimulationRuntime:
             self.parking.overload_elapsed = float(saved.get("overload_elapsed", 0))
         self.parking.elapsed = float(saved.get("elapsed", 0))
         self.scenario = saved.get("scenario", "balanced")
+        self.command_log.restore(saved.get("command_log", {}))
+        self.command_log.last = {i: event for i, event in self.command_log.last.items() if i <= self.parking.count}
 
     def refresh_background(self):
         self.parking.base_currents, self.source_status = retained_measurements(
@@ -111,7 +116,11 @@ class SimulationRuntime:
                 # Bound wall-clock discontinuities (suspend/resume).
                 self.refresh_background()
                 self.refresh_limits()
+                was_tripped = self.parking.tripped
                 self.parking.tick(min(now - last, 2.0))
+                if self.parking.tripped and not was_tripped:
+                    with self.command_log.receive("automatic", "breaker_trip", self.parking.totals()):
+                        pass
                 last = now
                 self.update()
                 if now - last_save >= 5:

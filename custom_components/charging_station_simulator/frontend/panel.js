@@ -1,5 +1,5 @@
 const DOMAIN = "charging_station_simulator";
-const VERSION = "0.4.2";
+const VERSION = "0.4.3";
 const CONFIG_URL = "/config/integrations/integration/charging_station_simulator";
 const STATES = {idle: "À l’arrêt", charging: "En charge", stopping: "Arrêt en cours", complete: "Terminée"};
 const MODES = {tri: "Triphasé", l1: "Mono · L1", l2: "Mono · L2", l3: "Mono · L3"};
@@ -73,6 +73,11 @@ button:focus-visible,input:focus-visible,select:focus-visible {outline:2px solid
 .swatch.live {border-color:var(--live);background:color-mix(in srgb,var(--live) 9%,var(--card))}
 .swatch.read {background:var(--card)}
 .scroll {overflow:auto;max-height:70vh}
+.command-log {max-height:300px;overflow:auto;padding:0 16px 12px}
+.command-log article {padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
+.command-log time {color:var(--muted);font-variant-numeric:tabular-nums;margin-right:10px}
+.command-log .refused {color:var(--error-color,#c53e43)}
+.last-command {font-size:11px;line-height:1.35;min-width:76px}
 table {border-collapse:separate;border-spacing:0;width:100%;min-width:815px;font-variant-numeric:tabular-nums}
 th,td {padding:8px 8px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}
 thead th {position:sticky;z-index:2;background:var(--card);color:var(--muted);font-weight:600;font-size:11px;line-height:1.2}
@@ -84,6 +89,8 @@ th.live,td.live {background:color-mix(in srgb,var(--live) 6%,var(--card))}
 th.config {color:var(--accent)}
 th.live {color:var(--live)}
 td {white-space:nowrap}
+td.last-command {white-space:pre-line}
+.scroll th,.scroll td {padding-left:5px;padding-right:5px}
 tbody tr:last-child td {border-bottom:none}
 tbody tr:hover td {box-shadow:inset 0 0 0 1000px color-mix(in srgb,var(--primary-text-color,#000) 2%,transparent)}
 .id {font-size:15px;font-weight:700;width:5%}
@@ -256,6 +263,43 @@ class Dashboard extends HTMLElement {
       if (generation !== this.generation && !this.pending) this.refresh();
     }
   }
+  async downloadDiagnostics(entry) {
+    try {
+      const data=await this._hass.callWS({type:DOMAIN+"/diagnostics",entry});
+      const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+      const link=document.createElement("a");link.href=url;link.download="charging-station-simulator-"+new Date().toISOString().replaceAll(":","-")+".json";link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    } catch(error) {this.message.textContent=error.message||String(error);}
+  }
+  commandTime(value) {
+    if(!value)return "—";
+    const date=new Date(value);
+    return Number.isNaN(date.getTime())?"—":date.toLocaleString("fr-FR");
+  }
+  renderCommands(section, events) {
+    const signature=JSON.stringify(events.map(e=>e.seq));
+    if(section.commandSignature===signature)return;
+    section.commandSignature=signature;
+    const log=section.commandLog;
+    const following=log.scrollHeight-log.scrollTop-log.clientHeight<20, top=log.scrollTop;
+    log.replaceChildren();
+    if(!events.length)node(log,"p","Aucune commande enregistrée.","note");
+    const labels={setpoint:"Consigne",command:"Commande de charge",start:"Démarrage",stop:"Arrêt",edit:"Modification",breaker_trip:"Coupure virtuelle",random_parking:"Génération aléatoire",start_all:"Démarrage global",stop_all:"Arrêt global",reset_trip:"Réarmement",configure_sources:"Sources"};
+    for(const event of events){
+      const item=node(log,"article");
+      const time=node(item,"time",this.commandTime(event.time));time.dateTime=event.time;
+      node(item,"strong",(labels[event.action]||event.action)+" · "+(event.accepted?"Acceptée":"Refusée")+" · "+event.source,event.accepted?"":"refused");
+      const rows=event.chargers||[];
+      for(const row of rows){
+        const before=row.before,after=row.after;
+        const text="Borne "+String(row.id).padStart(2,"0")+" : "+fmt(before.setpoint_a)+" A → "+fmt(after.setpoint_a)+" A · "+(STATES[after.state]||after.state);
+        node(item,"div",text);
+      }
+      if(event.error)node(item,"div",event.error,"refused");
+      if(!event.accepted&&event.requested!==undefined)node(item,"small","Demande : "+JSON.stringify(event.requested));
+    }
+    log.scrollTop=following?log.scrollHeight:top;
+  }
   async command(entry, action, charger, extra = {}) {
     if (this.pending) return;
     this.pending = true;
@@ -321,6 +365,7 @@ class Dashboard extends HTMLElement {
     const status = node(heading, "p", "", "status");
     const headerActions = node(header,"div","","actions");
     const versionLabel = node(headerActions,"small","v"+VERSION,"version");
+    this.button(headerActions,"Télécharger le diagnostic","Exporter les commandes et mesures en JSON",()=>this.downloadDiagnostics(entry.id));
     const settings = node(headerActions,"a","Paramétrage","settings-link");
     settings.href = CONFIG_URL;
     const sourceCard = node(root,"div","","table-card source-card");
@@ -406,6 +451,7 @@ class Dashboard extends HTMLElement {
     column(group, "Configuration de la session", "config", 3);
     column(group, "Pilotage", "live", 1);
     column(group, "Mesures en direct", "", 2);
+    column(group, "Dernière commande", "", 1, 2);
     column(group, "Action", "", 1, 2);
     const labels = node(thead, "tr");
     column(labels, "Raccordement", "config");
@@ -416,7 +462,11 @@ class Dashboard extends HTMLElement {
     column(labels, "Restant (kWh)");
     const body = node(table, "tbody");
     node(card, "div", "La configuration bleue est verrouillée pendant la charge et l’arrêt. La consigne verte agit en direct, dans les limites matérielles. Arrêter une borne conserve son énergie délivrée. Énergie (kWh) = puissance (kW) × temps réel (h) × facteur.", "note");
-    section = {root, title, status, start, stop, reset, time, factorHint, active, power, phases, body, count, random,
+    const commands=node(root,"section","","table-card");commands.style.marginTop="14px";
+    const commandsHeader=node(commands,"div","","table-head");
+    node(commandsHeader,"h3","Journal des commandes reçues");
+    const commandLog=node(commands,"div","","command-log");
+    section = {root, title, status, start, stop, reset, time, factorHint, active, power, phases, body, count, random,commandLog,
       versionLabel, sourceWarning, sourceFields, saveSources, sourceDirty:false, serverCount:entry.rows.length, rows:new Map()};
     return section;
   }
@@ -446,9 +496,10 @@ class Dashboard extends HTMLElement {
     const remaining = node(energy, "div");
     const progress = node(energy, "progress");
     progress.setAttribute("aria-label", "Énergie délivrée borne " + c.name);
+    const lastCommand=node(row,"td","","last-command");
     const action = this.button(node(row, "td", "", "cell-action"), "", "", () =>
       this.command(entry.id, state.dataset.state === "charging" ? "stop" : "start", c.id));
-    return {row,state,mode,demand,target,setpoint,hardware,real,kw,remaining,progress,action};
+    return {row,state,mode,demand,target,setpoint,hardware,real,kw,remaining,progress,action,lastCommand};
   }
   render(entries) {
     const ids = new Set(entries.map(e => e.id));
@@ -515,6 +566,7 @@ class Dashboard extends HTMLElement {
         m.box.classList.toggle("over", Number.isFinite(total) && Number.isFinite(limit) && total > limit);
         m.box.classList.toggle("unavailable", !Number.isFinite(total));
       }
+      this.renderCommands(s,e.command_events||[]);
       const rowIds = new Set(e.rows.map(c => c.id));
       for (const [id,r] of s.rows) if (!rowIds.has(id)) {r.row.remove();s.rows.delete(id);}
       for (const c of e.rows) {
@@ -541,6 +593,8 @@ class Dashboard extends HTMLElement {
         r.remaining.textContent = fmt(c.remaining,2) + " kWh";
         r.progress.max = c.target; r.progress.value = c.delivered;
         r.progress.title = fmt(c.delivered,2) + " kWh délivrés sur " + fmt(c.target,2) + " kWh";
+        r.lastCommand.textContent = this.commandTime(c.last_command?.time).replace(/,? /,"\n");
+        r.lastCommand.title = c.last_command ? c.last_command.action+" · "+(c.last_command.accepted?"Acceptée":"Refusée") : "Aucune commande";
         r.action.textContent = c.state === "charging" ? "Arrêter" : c.state === "stopping" ? "Arrêt…" : c.state === "idle" && c.delivered > 0 ? "Reprendre" : "Démarrer";
         r.action.title = c.state === "charging" ? "Arrêter uniquement cette borne (conserve l’énergie délivrée)" : "Démarrer ou reprendre uniquement cette borne";
         r.action.disabled = !c.can_start && !c.can_stop;

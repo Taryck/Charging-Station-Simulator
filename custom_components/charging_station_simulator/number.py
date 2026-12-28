@@ -26,24 +26,33 @@ class ChargerNumber(SimEntity, NumberEntity):
     def native_value(self):
         return getattr(self.charger, self.field)
 
+    @property
+    def extra_state_attributes(self):
+        if self.field != "setpoint":
+            return None
+        return {"simulator_active_phases": list(self.charger.active_phases),
+                "simulator_vehicle_demand_a": self.charger.vehicle_demand,
+                "simulator_expected_draw_a": round(self.charger.expected_draw, 3)}
+
     async def async_set_native_value(self, value):
         c = self.charger
-        if self.field == "setpoint":
-            if not c.set_current(value):
-                raise HomeAssistantError("Charger rejected setpoint outside hardware limits")
-        elif self.field in ("starting_current", "target_kwh"):
-            try:
-                c.configure(**{"demand" if self.field == "starting_current" else "target": value})
-            except ValueError as err:
-                raise HomeAssistantError(str(err)) from err
-        elif self.field in ("hardware_min", "hardware_max"):
-            if c.state in ("charging", "stopping"):
-                raise HomeAssistantError("Hardware limits are locked during a session")
-            if self.field == "hardware_min" and value > c.hardware_max:
-                raise HomeAssistantError("Minimum greater than maximum")
-            if self.field == "hardware_max" and value < c.hardware_min:
-                raise HomeAssistantError("Maximum lower than minimum")
-            setattr(c, self.field, value)
+        with self.runtime.command_log.receive("number", self.field, value, [c]):
+            if self.field == "setpoint":
+                if not c.set_current(value):
+                    raise HomeAssistantError("Charger rejected setpoint outside hardware limits")
+            elif self.field in ("starting_current", "target_kwh"):
+                try:
+                    c.configure(**{"demand" if self.field == "starting_current" else "target": value})
+                except ValueError as err:
+                    raise HomeAssistantError(str(err)) from err
+            elif self.field in ("hardware_min", "hardware_max"):
+                if c.state in ("charging", "stopping"):
+                    raise HomeAssistantError("Hardware limits are locked during a session")
+                if self.field == "hardware_min" and value > c.hardware_max:
+                    raise HomeAssistantError("Minimum greater than maximum")
+                if self.field == "hardware_max" and value < c.hardware_min:
+                    raise HomeAssistantError("Maximum lower than minimum")
+                setattr(c, self.field, value)
         self.runtime.update()
 
 

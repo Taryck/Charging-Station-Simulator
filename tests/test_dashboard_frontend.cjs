@@ -42,6 +42,9 @@ const { chromium } = require("playwright");
         real_currents:{l1:12.5,l2:16,l3:null},simulated_currents:{l1:0,l2:0,l3:0},
         source_entities:{l1:"sensor.lixee_irms1",l2:"sensor.lixee_irms2",l3:"sensor.lixee_irms3"},
         source_status:{l1:"live",l2:"live",l3:"missing"}};
+      rows[0].last_command={time:new Date().toISOString(),action:"setpoint",accepted:true};
+      entry.command_events=[{seq:1,time:rows[0].last_command.time,source:"number",action:"setpoint",accepted:true,
+        chargers:[{id:1,before:{setpoint_a:16,state:"charging"},after:{setpoint_a:12,state:"charging"}}]}];
       window.legacy=true;
       window.commands = [];
       window.entry = entry;
@@ -54,6 +57,7 @@ const { chromium } = require("playwright");
           "sensor.temperature":{attributes:{friendly_name:"Température",unit_of_measurement:"°C"}}
         },
         callWS: async msg => {
+          if (msg.type.endsWith("/diagnostics")) return {version,events:entry.command_events};
           if (msg.type.endsWith("/dashboard")) {
             const payload=structuredClone(entry);
             if(window.legacy)for(const key of ["backend_version","source_candidates","output_entities","source_entities","source_status","real_currents","simulated_currents"])delete payload[key];
@@ -89,6 +93,12 @@ const { chromium } = require("playwright");
     await page.getByText("Parking simulé").waitFor();
     await page.getByText("Interface et moteur non synchronisés",{exact:false}).waitFor();
     assert.equal(await page.locator("tbody tr").count(),20);
+    assert.ok(await page.getByText("Dernière commande",{exact:true}).isVisible());
+    assert.match(await page.locator(".last-command").first().innerText(),/\d{2}\/\d{2}\/\d{4}/);
+    assert.match(await page.locator(".command-log").innerText(),/Borne 01 : 16,0 A → 12,0 A/);
+    const diagnosticDownload=page.waitForEvent("download");
+    await page.getByRole("button",{name:"Télécharger le diagnostic"}).click();
+    assert.match((await diagnosticDownload).suggestedFilename(),/^charging-station-simulator-.*\.json$/);
     assert.ok(await page.getByRole("button",{name:"Random",exact:true}).isDisabled());
     const source=page.locator("ha-entity-picker").first();
     assert.ok(await source.evaluate(el=>el.disabled));

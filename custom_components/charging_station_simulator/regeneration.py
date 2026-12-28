@@ -82,6 +82,9 @@ async def regenerate(hass, entry, count: int):
 
         # No HA entity or controller is attached to these objects any more.
         runtime.parking.random_parking(count)
+        with runtime.command_log.receive("dashboard", "random_parking", count):
+            pass
+        runtime.command_log.last.clear()
         await runtime.store.async_save(runtime.session_data())
         hass.config_entries.async_update_entry(entry, options={**entry.options, "count": count})
         remove_surplus_entities(hass, entry, count)
