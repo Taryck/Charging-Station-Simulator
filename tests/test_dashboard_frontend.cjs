@@ -32,7 +32,7 @@ const { chromium } = require("playwright");
         demand: 16, setpoint: 16, actual: 0, target: 10, remaining: 10,
         delivered: 0, state: "idle", hardware_min: 6, hardware_max: 32,
         configuration_locked: false, can_start: true, can_stop: false,
-        currents: {l1:0,l2:0,l3:0}, power_kw: 0
+        currents: {l1:0,l2:0,l3:0}, power_kw: 0, remaining_real_seconds: i===0 ? 1250 : null
       }));
       const entry = {id:"test",name:"Parking simulé",rows,time_factor:10,
         backend_version: version,
@@ -44,7 +44,7 @@ const { chromium } = require("playwright");
         source_status:{l1:"live",l2:"live",l3:"missing"}};
       rows[0].last_command={time:new Date().toISOString(),action:"setpoint",accepted:true};
       entry.command_events=[{seq:1,time:rows[0].last_command.time,source:"number",action:"setpoint",accepted:true,
-        chargers:[{id:1,before:{setpoint_a:16,state:"charging"},after:{setpoint_a:12,state:"charging"}}]}];
+        chargers:[{id:1,before:{setpoint_a:16,state:"charging"},after:{setpoint_a:12,state:"charging"}}]}, {seq:2,time:rows[0].last_command.time,source:"dashboard",action:"time_factor",accepted:true,requested:{time_factor:20},chargers:[]}];
       window.legacy=true;
       window.commands = [];
       window.entry = entry;
@@ -96,6 +96,8 @@ const { chromium } = require("playwright");
     assert.ok(await page.getByText("Dernière commande",{exact:true}).isVisible());
     assert.match(await page.locator(".last-command").first().innerText(),/\d{2}\/\d{2}\/\d{4}/);
     assert.match(await page.locator(".command-log").innerText(),/Borne 01 : 16,0 A → 12,0 A/);
+    assert.match(await page.locator(".command-log").innerText(),/Facteur temps × 20,0 · Acceptée · dashboard/);
+    assert.equal(await page.locator(".eta").first().innerText(),"≈ 21 min réelles");
     const diagnosticDownload=page.waitForEvent("download");
     await page.getByRole("button",{name:"Télécharger le diagnostic"}).click();
     assert.match((await diagnosticDownload).suggestedFilename(),/^charging-station-simulator-.*\.json$/);

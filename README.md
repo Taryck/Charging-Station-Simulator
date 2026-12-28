@@ -9,6 +9,17 @@ Integration Home Assistant installable via HACS. **Aucune commande n'est envoyé
 3. Configurer le **nombre de bornes** (1–100, défaut 10), le multiplicateur de temps (défaut ×10), le temps maximum de dépassement (défaut 15 s) la graine aléatoire et, facultativement, un capteur de courant réel par phase.
 
 
+## 0.4.4 — Durée restante et précision des consignes
+
+- À côté de la progression énergétique, estimation du temps réel restant
+  au rythme actuel : énergie restante / (puissance mesurée × facteur temps).
+  Affichage indisponible si la borne ne charge pas, terminé à zéro kWh.
+  L'estimation évolue avec la régulation et la fin de charge.
+- Journal des commandes : le facteur temps demandé figure dans le libellé,
+  par exemple « Facteur temps × 20,0 · Acceptée · dashboard ».
+- Entité de consigne par pas de 0,1 A et état de session exposé au gestionnaire
+  0.5.6 pour une allocation plus précise et l'exclusion des VE terminés.
+
 ## 0.4.3 — Traçabilité des commandes
 
 - Colonne **Dernière commande** avec la date et l'heure locale pour chaque borne.
@@ -277,7 +288,7 @@ Ouvrir **Simulation VE** dans la barre latérale de Home Assistant (administrate
   progressivement vers le minimum entre la demande VE, la consigne et le profil
   de fin de charge. Le gestionnaire peut également piloter cette consigne.
 - **Lecture seule** : état, courant réel (A, valeur de référence par phase),
-  puissance électrique mesurée (kW), énergie restante (kWh), progression.
+  puissance électrique mesurée (kW), énergie restante (kWh), progression et estimation du temps réel restant.
   Survoler le courant réel pour voir les trois intensités simulées.
 - Le résumé indique le nombre de bornes en charge, la puissance simulée et les
   courants et limites par phase ; un dépassement apparaît en rouge.

@@ -1,5 +1,5 @@
 const DOMAIN = "charging_station_simulator";
-const VERSION = "0.4.3";
+const VERSION = "0.4.4";
 const CONFIG_URL = "/config/integrations/integration/charging_station_simulator";
 const STATES = {idle: "À l’arrêt", charging: "En charge", stopping: "Arrêt en cours", complete: "Terminée"};
 const MODES = {tri: "Triphasé", l1: "Mono · L1", l2: "Mono · L2", l3: "Mono · L3"};
@@ -7,6 +7,13 @@ const fmt = (n, digits = 1) => Number.isFinite(n) ? new Intl.NumberFormat("fr-FR
   minimumFractionDigits: digits, maximumFractionDigits: digits
 }).format(n) : "—";
 const amps = n => Number.isFinite(n) ? fmt(n) + " A" : "Indisponible";
+const eta = seconds => {
+  if (!Number.isFinite(seconds)) return "—";
+  if (seconds === 0) return "Terminée";
+  if (seconds < 60) return "< 1 min";
+  const minutes = Math.ceil(seconds / 60);
+  return (minutes >= 60 ? Math.floor(minutes / 60) + " h " : "") + (minutes % 60) + " min";
+};
 const styles = `
 :host {
   display:block; min-height:100%; box-sizing:border-box;
@@ -107,6 +114,7 @@ input:disabled,select:disabled {opacity:1;color:var(--muted);background:color-mi
 .unit {font-size:11px;color:var(--muted);margin-left:3px}
 .measure {font-weight:650;text-align:right}
 .measure small {display:block;font-weight:400;color:var(--muted);font-size:11px}
+.eta {display:block;margin-top:5px;color:var(--muted);font-size:11px;white-space:nowrap}
 progress {display:block;width:100%;height:4px;margin-top:5px;accent-color:var(--accent)}
 .cell-action {text-align:right}
 .cell-action button {font-size:12px;padding:7px 8px;min-width:74px}
@@ -284,11 +292,13 @@ class Dashboard extends HTMLElement {
     const following=log.scrollHeight-log.scrollTop-log.clientHeight<20, top=log.scrollTop;
     log.replaceChildren();
     if(!events.length)node(log,"p","Aucune commande enregistrée.","note");
-    const labels={setpoint:"Consigne",command:"Commande de charge",start:"Démarrage",stop:"Arrêt",edit:"Modification",breaker_trip:"Coupure virtuelle",random_parking:"Génération aléatoire",start_all:"Démarrage global",stop_all:"Arrêt global",reset_trip:"Réarmement",configure_sources:"Sources"};
+    const labels={setpoint:"Consigne",command:"Commande de charge",start:"Démarrage",stop:"Arrêt",edit:"Modification",breaker_trip:"Coupure virtuelle",random_parking:"Génération aléatoire",start_all:"Démarrage global",stop_all:"Arrêt global",reset_trip:"Réarmement",configure_sources:"Sources",time_factor:"Facteur temps"};
     for(const event of events){
       const item=node(log,"article");
       const time=node(item,"time",this.commandTime(event.time));time.dateTime=event.time;
-      node(item,"strong",(labels[event.action]||event.action)+" · "+(event.accepted?"Acceptée":"Refusée")+" · "+event.source,event.accepted?"":"refused");
+      const factor=event.requested?.time_factor;
+      const label=(labels[event.action]||event.action)+(event.action==="time_factor"&&Number.isFinite(factor)?" × "+fmt(factor):"");
+      node(item,"strong",label+" · "+(event.accepted?"Acceptée":"Refusée")+" · "+event.source,event.accepted?"":"refused");
       const rows=event.chargers||[];
       for(const row of rows){
         const before=row.before,after=row.after;
@@ -496,10 +506,11 @@ class Dashboard extends HTMLElement {
     const remaining = node(energy, "div");
     const progress = node(energy, "progress");
     progress.setAttribute("aria-label", "Énergie délivrée borne " + c.name);
+    const remainingTime=node(energy,"small","","eta");
     const lastCommand=node(row,"td","","last-command");
     const action = this.button(node(row, "td", "", "cell-action"), "", "", () =>
       this.command(entry.id, state.dataset.state === "charging" ? "stop" : "start", c.id));
-    return {row,state,mode,demand,target,setpoint,hardware,real,kw,remaining,progress,action,lastCommand};
+    return {row,state,mode,demand,target,setpoint,hardware,real,kw,remaining,progress,remainingTime,action,lastCommand};
   }
   render(entries) {
     const ids = new Set(entries.map(e => e.id));
@@ -591,6 +602,8 @@ class Dashboard extends HTMLElement {
         r.real.title = Object.entries(c.currents).map(([p,v]) => p.toUpperCase()+": "+fmt(v)+" A").join(" · ");
         r.kw.textContent = fmt(c.power_kw,2) + " kW";
         r.remaining.textContent = fmt(c.remaining,2) + " kWh";
+        r.remainingTime.textContent = Number.isFinite(c.remaining_real_seconds) ? (c.remaining_real_seconds===0?"Terminée":"≈ "+eta(c.remaining_real_seconds)+" réelles") : "Temps restant : —";
+        r.remainingTime.title = "Estimation au rythme actuel, facteur × "+fmt(e.time_factor)+" ; hors variation de puissance";
         r.progress.max = c.target; r.progress.value = c.delivered;
         r.progress.title = fmt(c.delivered,2) + " kWh délivrés sur " + fmt(c.target,2) + " kWh";
         r.lastCommand.textContent = this.commandTime(c.last_command?.time).replace(/,? /,"\n");

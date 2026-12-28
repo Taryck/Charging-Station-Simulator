@@ -125,3 +125,24 @@ def test_stopped_target_cannot_discard_delivered_energy():
     assert c.delivered_kwh == 2 and c.target_kwh == 10
     apply(p, {"action": "edit", "charger": 1, "target": 15})
     assert c.remaining_kwh == 13
+
+
+def test_eta_accounts_for_actual_phases_power_factor_and_stopped_state():
+    p=Parking(count=1,limits=dict.fromkeys(("l1","l2","l3"),100))
+    assert snapshot(p)["rows"][0]["remaining_real_seconds"] is None
+    apply(p,{"action":"edit","charger":1,"mode":"l2","demand":16,"target":10})
+    apply(p,{"action":"start"})
+    for _ in range(40):
+        p.tick(.5)
+    row=snapshot(p)["rows"][0]
+    eta=row["remaining_real_seconds"]
+    assert eta == pytest.approx(3600*row["remaining"]/(row["power_kw"]*10))
+    apply(p,{"action":"time_factor","time_factor":20})
+    assert snapshot(p)["rows"][0]["remaining_real_seconds"] == pytest.approx(eta/2)
+    apply(p,{"action":"stop"})
+    assert snapshot(p)["rows"][0]["remaining_real_seconds"] is None
+    p.tick(2)
+    c=p.chargers[0]
+    c.delivered_kwh=c.target_kwh
+    c.state="complete"
+    assert snapshot(p)["rows"][0]["remaining_real_seconds"] == 0
