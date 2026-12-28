@@ -5,6 +5,10 @@ def parking_snapshot(parking, sources=None, source_status=None, last_commands=No
     rows = []
     for c in parking.chargers:
         currents = c.current()
+        power_kw = 230 * sum(currents.values()) / 1000
+        remaining_seconds = (0.0 if c.remaining_kwh <= 0 else
+                             3600 * c.remaining_kwh / (power_kw * parking.multiplier)
+                             if c.state == "charging" and power_kw > 0 and parking.multiplier > 0 else None)
         rows.append({
             "id": c.index, "name": f"{c.index:02d}", "mode": c.mode,
             "demand": c.vehicle_demand, "setpoint": c.setpoint, "actual": c.actual,
@@ -15,7 +19,7 @@ def parking_snapshot(parking, sources=None, source_status=None, last_commands=No
             "can_start": c.can_start and not parking.tripped,
             "can_stop": c.state == "charging",
             "last_command": (last_commands or {}).get(c.index),
-            "currents": currents, "power_kw": 230 * sum(currents.values()) / 1000,
+            "currents": currents, "power_kw": power_kw, "remaining_real_seconds": remaining_seconds,
         })
     simulated = parking.simulated_totals()
     totals = parking.totals()

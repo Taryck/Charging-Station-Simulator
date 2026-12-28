@@ -20,7 +20,7 @@ class ChargerNumber(SimEntity, NumberEntity):
         self._attr_native_unit_of_measurement = "kWh" if field == "target_kwh" else "A"
         self._attr_native_min_value = 0.01 if field == "target_kwh" else 0.0
         self._attr_native_max_value = 500 if field == "target_kwh" else 100.0
-        self._attr_native_step = 0.01 if field == "target_kwh" else 1.0
+        self._attr_native_step = 0.01 if field == "target_kwh" else 0.1 if field == "setpoint" else 1.0
 
     @property
     def native_value(self):
@@ -32,7 +32,9 @@ class ChargerNumber(SimEntity, NumberEntity):
             return None
         return {"simulator_active_phases": list(self.charger.active_phases),
                 "simulator_vehicle_demand_a": self.charger.vehicle_demand,
-                "simulator_expected_draw_a": round(self.charger.expected_draw, 3)}
+                "simulator_expected_draw_a": round(self.charger.expected_draw, 3),
+                "simulator_session_state": self.charger.state,
+                "simulator_remaining_kwh": self.charger.remaining_kwh}
 
     async def async_set_native_value(self, value):
         c = self.charger

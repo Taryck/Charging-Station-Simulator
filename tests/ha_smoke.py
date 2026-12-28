@@ -137,6 +137,8 @@ async def run(directory, port):
         row = snap["result"][0]
         version = json.loads((ROOT/"custom_components"/DOMAIN/"manifest.json").read_text())["version"]
         assert row["backend_version"] == version and row["output_entities"] == totals
+        assert all(c["remaining_real_seconds"] is None for c in row["rows"])
+        assert hass.states.get(setpoint).attributes["step"] == .1
         assert "sensor.real_l3" in row["source_candidates"] and totals["l1"] not in row["source_candidates"]
         assert {"sensor.bad_current", "sensor.unitless"}.isdisjoint(row["source_candidates"])
         sources = {p: f"sensor.real_{p}" for p in PHASES}
@@ -350,7 +352,7 @@ async def run(directory, port):
 
         # Both new integrations: an actual Home Assistant scenario at 20 EVs.
         if os.environ.get("TEST_PAIRED_LONG"):
-            assert hasattr(manager.runtime_data.controller, "_forecast"), "Paired test requires manager 0.5.5 or later"
+            assert hasattr(manager.runtime_data.controller, "_recovery_phases"), "Paired test requires manager 0.5.6 or later"
             import random
             # Re-enable L1 background, choose 20 deterministic profiles.
             active_sources = {p: f"sensor.real_{p}" for p in PHASES}
@@ -391,8 +393,8 @@ async def run(directory, port):
                 real(p, background)
             await wait_for(lambda: any(e["event"] == "overload_cleared" for e in controller.dashboard_audit),
                            "No return to normal logged", seconds=12)
-            await wait_for(lambda: any(e["event"] == "command" and e["action"] == "start" for e in controller.dashboard_audit),
-                           "No controlled restart",seconds=55)
+            await wait_for(lambda: any(e["event"] == "command" and e["action"] in ("start", "restore") for e in controller.dashboard_audit),
+                           "No controlled recovery",seconds=55)
             assert not any(e["event"] == "ack_timeout" for e in controller.dashboard_audit)
             assert any(e["event"] == "overload_cleared" for e in controller.dashboard_audit)
             assert not parking.tripped
