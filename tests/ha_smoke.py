@@ -356,7 +356,12 @@ async def run(directory, port):
             active_sources = {p: f"sensor.real_{p}" for p in PHASES}
             old_runtime = sim.runtime_data
             assert (await ws_call(hass, port, {**change, "sources": active_sources}))["success"]
-            await wait_for(lambda: sim.runtime_data is not old_runtime and sim.state == ConfigEntryState.LOADED,
+            # ConfigEntry removes runtime_data while the integration unloads.
+            # Only inspect the replacement runtime once HA reports it loaded.
+            await wait_for(lambda: sim.state == ConfigEntryState.LOADED
+                           and getattr(sim, "runtime_data", None) is not None
+                           and sim.runtime_data is not old_runtime
+                           and sim.runtime_data.real_sources == active_sources,
                            "Setting test sources failed")
             for p, background in zip(PHASES, (8,10,12)):
                 real(p, background)
