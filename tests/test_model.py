@@ -27,7 +27,7 @@ def test_three_phase_jitter_is_independent():
     for _ in range(30): p.tick(.5)
     currents = p.chargers[0].current()
     assert len(set(currents.values())) == 3
-    assert all(abs(v - p.chargers[0].actual) <= .2 for v in currents.values())
+    assert all(-.301 <= v - p.chargers[0].actual <= .101 for v in currents.values())
 
 
 def test_setpoint_ramps_not_jump_and_start_current_stays():

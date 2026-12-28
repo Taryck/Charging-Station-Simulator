@@ -21,6 +21,8 @@ class ChargerCommand(SimEntity, SelectEntity):
         return "Charging" if self.charger.state == "charging" else "Stopped"
 
     async def async_select_option(self, option):
+        if self.runtime.rebuilding:
+            raise HomeAssistantError("Parking is being regenerated")
         with self.runtime.command_log.receive("select", "command", option, [self.charger]):
             if option == "Charging":
                 if self.runtime.parking.tripped or (self.charger.state != "charging" and not self.charger.start()):
@@ -44,6 +46,8 @@ class ChargerMode(SimEntity, SelectEntity):
         return self.charger.mode
 
     async def async_select_option(self, option):
+        if self.runtime.rebuilding:
+            raise HomeAssistantError("Parking is being regenerated")
         with self.runtime.command_log.receive("select", "mode", option, [self.charger]):
             try:
                 self.charger.configure(mode=option)
@@ -64,6 +68,8 @@ class ScenarioSelect(SimEntity, SelectEntity):
         return self.runtime.scenario
 
     async def async_select_option(self, option):
+        if self.runtime.rebuilding:
+            raise HomeAssistantError("Parking is being regenerated")
         with self.runtime.command_log.receive("select", "scenario", option):
             self.runtime.scenario = option
         self.runtime.update()

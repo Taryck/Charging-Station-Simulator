@@ -170,7 +170,7 @@ async def run(directory, port):
         assert row["backend_version"] == version and row["output_entities"] == totals
         assert row["telemetry_interval"] == 30
         assert all(c["remaining_real_seconds"] is None for c in row["rows"])
-        assert hass.states.get(setpoint).attributes["step"] == .1
+        assert hass.states.get(setpoint).attributes["step"] == 1
         assert "sensor.real_l3" in row["source_candidates"] and totals["l1"] not in row["source_candidates"]
         assert {"sensor.bad_current", "sensor.unitless"}.isdisjoint(row["source_candidates"])
         sources = {p: f"sensor.real_{p}" for p in PHASES}
@@ -219,6 +219,17 @@ async def run(directory, port):
                        if e.data.get("simulator_entry_id") == sim.entry_id)
         assert manager.state == ConfigEntryState.LOADED
         assert all(manager.data[f"current_{p}"] == totals[p] for p in PHASES)
+        from custom_components.charging_station_simulator.synchronization import build_import_data
+        forged = build_import_data(hass, sim)
+        forged["simulator_chargers"][0]["setpoint"] = "number.unrelated_real_charger"
+        result = await hass.config_entries.flow.async_init("ev_load_manager", context={"source": "import"}, data=forged)
+        assert result["type"] == "abort" and result["reason"] == "invalid_import", result
+        assert next(iter(manager.subentries.values())).data["setpoint"] == setpoint
+        forged = build_import_data(hass, sim)
+        forged["current_l1"] = "sensor.real_l1"
+        result = await hass.config_entries.flow.async_init("ev_load_manager", context={"source": "import"}, data=forged)
+        assert result["type"] == "abort" and result["reason"] == "invalid_import", result
+        print("Security: forged simulator command and source mappings rejected.", flush=True)
         assert next(iter(manager.subentries.values())).data["setpoint"] == setpoint
         manager_snap = await ws_call(hass, port, {"type": "ev_load_manager/dashboard"})
         manager_row = manager_snap["result"][0]

@@ -11,7 +11,7 @@ def parking_snapshot(parking, sources=None, source_status=None, last_commands=No
                              if c.state == "charging" and power_kw > 0 and parking.multiplier > 0 else None)
         rows.append({
             "id": c.index, "name": f"{c.index:02d}", "mode": c.mode,
-            "demand": c.vehicle_demand, "setpoint": c.setpoint, "actual": c.actual,
+            "demand": c.vehicle_demand, "setpoint": c.setpoint, "actual": sum(currents.values()) / len(c.active_phases),
             "target": c.target_kwh, "remaining": c.remaining_kwh,
             "delivered": c.delivered_kwh, "state": c.state,
             "hardware_min": c.hardware_min, "hardware_max": c.hardware_max,

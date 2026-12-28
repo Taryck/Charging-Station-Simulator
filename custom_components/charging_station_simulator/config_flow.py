@@ -1,5 +1,6 @@
 """Configuration of an entire simulated parking site."""
 import voluptuous as vol
+from math import isfinite
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er, selector
@@ -10,6 +11,13 @@ from .background import PHASES, source_key
 from .phase_config import current_candidates
 
 
+def _finite_number(value):
+    value = float(value)
+    if not isfinite(value):
+        raise vol.Invalid("Value must be finite")
+    return value
+
+
 def _schema(hass, values=None):
     d = values or {}
     fields = {
@@ -17,9 +25,9 @@ def _schema(hass, values=None):
         vol.Required("count", default=d.get("count", 10)):
             vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
         vol.Required("time_factor", default=d.get("time_factor", DEFAULT_TIME_FACTOR)):
-            vol.All(vol.Coerce(float), vol.Range(min=0.1, max=1000)),
+            vol.All(_finite_number, vol.Range(min=0.1, max=1000)),
         vol.Required("trip_delay", default=d.get("trip_delay", 15)):
-            vol.All(vol.Coerce(float), vol.Range(min=1, max=3600)),
+            vol.All(_finite_number, vol.Range(min=1, max=3600)),
         vol.Required("seed", default=d.get("seed", 12345)): vol.Coerce(int),
         vol.Required(CONF_TELEMETRY_INTERVAL, default=d.get(CONF_TELEMETRY_INTERVAL, DEFAULT_TELEMETRY_INTERVAL)):
             selector.NumberSelector(selector.NumberSelectorConfig(
@@ -66,6 +74,8 @@ class ChargingStationSimulatorConfigFlow(config_entries.ConfigFlow, domain=DOMAI
         errors = {}
         if user_input is not None:
             errors = _validate_sources(self.hass, user_input)
+            if not isfinite(user_input.get(CONF_TELEMETRY_INTERVAL, DEFAULT_TELEMETRY_INTERVAL)):
+                errors["base"] = "invalid_interval"
             if not errors:
                 return self.async_create_entry(title=user_input["name"], data=_settings({CONF_TELEMETRY_INTERVAL: DEFAULT_TELEMETRY_INTERVAL, **user_input}))
         return self.async_show_form(step_id="user", data_schema=_schema(self.hass, user_input), errors=errors)
@@ -87,6 +97,8 @@ class ChargingStationSimulatorOptionsFlow(config_entries.OptionsFlow):
         data = {**self.config_entry.data, **self.config_entry.options}
         if user_input is not None:
             errors = _validate_sources(self.hass, user_input, {p: data.get(source_key(p)) for p in PHASES})
+            if not isfinite(user_input.get(CONF_TELEMETRY_INTERVAL, DEFAULT_TELEMETRY_INTERVAL)):
+                errors["base"] = "invalid_interval"
             if not errors:
                 return self.async_create_entry(title="", data={**self.config_entry.options, **_settings({CONF_TELEMETRY_INTERVAL: data.get(CONF_TELEMETRY_INTERVAL, DEFAULT_TELEMETRY_INTERVAL), **user_input})})
             data = _settings(user_input)

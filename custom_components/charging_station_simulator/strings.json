@@ -25,7 +25,8 @@
       }
     },
     "error": {
-      "invalid_source": "Select an external current sensor (A, mA or kA) to avoid a feedback loop."
+      "invalid_source": "Select an external current sensor (A, mA or kA) to avoid a feedback loop.",
+      "invalid_interval": "Invalid publication interval."
     }
   },
   "options": {
@@ -73,7 +74,8 @@
       "manager_missing": "EV Load Manager is not installed.",
       "entities_missing": "Some virtual entities are not registered yet in Home Assistant.",
       "sync_failed": "Synchronization failed. Check Home Assistant logs.",
-      "invalid_source": "Select an external current sensor (A, mA or kA) to avoid a feedback loop."
+      "invalid_source": "Select an external current sensor (A, mA or kA) to avoid a feedback loop.",
+      "invalid_interval": "Invalid publication interval."
     }
   },
   "entity": {

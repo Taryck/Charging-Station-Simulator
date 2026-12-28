@@ -6,6 +6,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .entity import SimEntity
 from .telemetry import setpoint_attributes
+from .model import whole_amp
 
 
 class ChargerNumber(SimEntity, NumberEntity):
@@ -24,7 +25,7 @@ class ChargerNumber(SimEntity, NumberEntity):
         self._attr_native_unit_of_measurement = "kWh" if field == "target_kwh" else "A"
         self._attr_native_min_value = 0.01 if field == "target_kwh" else 0.0
         self._attr_native_max_value = 500 if field == "target_kwh" else 100.0
-        self._attr_native_step = 0.01 if field == "target_kwh" else 0.1 if field == "setpoint" else 1.0
+        self._attr_native_step = 0.01 if field == "target_kwh" else 1.0
 
     async def async_added_to_hass(self):
         self._last_control = self._control_signature()
@@ -62,16 +63,20 @@ class ChargerNumber(SimEntity, NumberEntity):
 
     async def async_set_native_value(self, value):
         c = self.charger
+        if self.runtime.rebuilding:
+            raise HomeAssistantError("Parking is being regenerated")
         with self.runtime.command_log.receive("number", self.field, value, [c]):
             if self.field == "setpoint":
                 if not c.set_current(value):
-                    raise HomeAssistantError("Charger rejected setpoint outside hardware limits")
+                    raise HomeAssistantError("Charger rejected setpoint (whole amperes within hardware limits)")
             elif self.field in ("starting_current", "target_kwh"):
                 try:
                     c.configure(**{"demand" if self.field == "starting_current" else "target": value})
                 except ValueError as err:
                     raise HomeAssistantError(str(err)) from err
             elif self.field in ("hardware_min", "hardware_max"):
+                if not whole_amp(value) or not 1 <= value <= 100:
+                    raise HomeAssistantError("Hardware limit must be a whole amp between 1 and 100")
                 if c.state in ("charging", "stopping"):
                     raise HomeAssistantError("Hardware limits are locked during a session")
                 if self.field == "hardware_min" and value > c.hardware_max:

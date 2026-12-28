@@ -14,6 +14,8 @@ class ChargerStart(SimEntity, ButtonEntity):
         self._attr_translation_placeholders = {"index": f"{charger.index:02d}"}
 
     async def async_press(self):
+        if self.runtime.rebuilding:
+            raise HomeAssistantError("Parking is being regenerated")
         with self.runtime.command_log.receive("button", "start", None, [self.charger]):
             if self.runtime.parking.tripped or not self.charger.start():
                 raise HomeAssistantError("Cannot start charging")
@@ -27,6 +29,8 @@ class ParkingAction(SimEntity, ButtonEntity):
         self._attr_translation_key = action
 
     async def async_press(self):
+        if self.runtime.rebuilding:
+            raise HomeAssistantError("Parking is being regenerated")
         parking = self.runtime.parking
         chargers = parking.chargers if self.action != "reset_trip" else ()
         with self.runtime.command_log.receive("button", self.action, None, chargers):

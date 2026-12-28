@@ -1,5 +1,5 @@
 const DOMAIN = "charging_station_simulator";
-const VERSION = "0.4.5";
+const VERSION = "0.4.6";
 const CONFIG_URL = "/config/integrations/integration/charging_station_simulator";
 const STATES = {idle: "À l’arrêt", charging: "En charge", stopping: "Arrêt en cours", complete: "Terminée"};
 const MODES = {tri: "Triphasé", l1: "Mono · L1", l2: "Mono · L2", l3: "Mono · L3"};
@@ -501,10 +501,10 @@ class Dashboard extends HTMLElement {
       this.command(entry.id, "edit", c.id, {mode: mode.value}); mode.blur();
     });
     const edit = (key, value) => this.command(entry.id, "edit", c.id, {[key]:value});
-    const demand = this.numeric(node(row, "td", "", "config"), "Demande VE borne " + c.name + " (A)", "A", 0, 100, "any", v => edit("demand", v));
+    const demand = this.numeric(node(row, "td", "", "config"), "Demande VE borne " + c.name + " (A)", "A", 0, 100, 1, v => edit("demand", v));
     const target = this.numeric(node(row, "td", "", "config"), "Énergie cible borne " + c.name + " (kWh)", "kWh", .01, 500, "any", v => edit("target", v));
     const liveCell = node(row, "td", "", "live");
-    const setpoint = this.numeric(liveCell, "Consigne borne " + c.name + " (A)", "A", 0, 100, "any", v => edit("setpoint", v));
+    const setpoint = this.numeric(liveCell, "Consigne borne " + c.name + " (A)", "A", 0, 100, 1, v => edit("setpoint", v));
     const hardware = node(liveCell, "small", "", "unit");
     hardware.style.display = "block";
     const measured = node(row, "td", "", "measure");
