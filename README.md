@@ -9,6 +9,23 @@ Integration Home Assistant installable via HACS. **Aucune commande n'est envoyé
 3. Configurer le **nombre de bornes** (1–100, défaut 10), le multiplicateur de temps (défaut ×10), le temps maximum de dépassement (défaut 15 s) la graine aléatoire et, facultativement, un capteur de courant réel par phase.
 
 
+## 0.4.3 — Traçabilité des commandes
+
+- Colonne **Dernière commande** avec la date et l'heure locale pour chaque borne.
+- Journal global des commandes reçues (services HA number/select/button et
+  commandes du tableau de bord), avec heure, origine, consigne avant/après,
+  résultat accepté ou refusé et motif d'erreur. L'acceptation d'une consigne
+  n'indique pas que la rampe physique est déjà terminée.
+- Les 1 000 derniers événements et la dernière commande par borne sont
+  conservés dans le stockage des sessions, y compris après redémarrage.
+- Bouton **Télécharger le diagnostic** : fichier JSON administrateur avec
+  l'état du parking, sources, sessions et journal. Il contient les noms et
+  identifiants d'entités ; vérifier son contenu avant de le partager.
+- Les entités de consigne exposent les phases et la cible de consommation
+  prévue du VE au gestionnaire 0.5.5 pour anticiper les rampes.
+  Une consigne préparée pour un redémarrage à 6 A reste effective même si
+  aucune énergie n'a encore été délivrée.
+
 ## 0.4.2 — Recherche des entités d’intensité
 
 Les trois champs de source utilisent le sélecteur natif Home Assistant
@@ -300,3 +317,12 @@ installations). Existing configurations are preserved.
 Tests de non-régression : `tests/test_dashboard_model.py` (contrat de commande,
 restrictions, phases, énergie et reprise) et `tests/test_dashboard_frontend.cjs`
 (interface testée avec un WebSocket simulé).
+
+### Régression croisée à 20 bornes
+
+Avec le dépôt Pilotage-recharge-ve 0.5.5 à côté du simulateur :
+
+    PILOTAGE_RECHARGE_VE_PATH=../Pilotage-recharge-ve TEST_PAIRED_LONG=1 python tests/ha_smoke.py
+
+Le scénario vérifie le comportement des véritables services HA avec 20 bornes,
+les variations de charge extérieure, le retour sous le seuil et la reprise.

@@ -21,11 +21,12 @@ class ChargerCommand(SimEntity, SelectEntity):
         return "Charging" if self.charger.state == "charging" else "Stopped"
 
     async def async_select_option(self, option):
-        if option == "Charging":
-            if self.runtime.parking.tripped or not self.charger.start():
-                raise HomeAssistantError("Charger could not start")
-        elif option in ("Stopped", "Paused"):
-            self.charger.stop()
+        with self.runtime.command_log.receive("select", "command", option, [self.charger]):
+            if option == "Charging":
+                if self.runtime.parking.tripped or (self.charger.state != "charging" and not self.charger.start()):
+                    raise HomeAssistantError("Charger could not start")
+            elif option in ("Stopped", "Paused"):
+                self.charger.stop()
         self.runtime.update()
 
 
@@ -43,10 +44,11 @@ class ChargerMode(SimEntity, SelectEntity):
         return self.charger.mode
 
     async def async_select_option(self, option):
-        try:
-            self.charger.configure(mode=option)
-        except ValueError as err:
-            raise HomeAssistantError(str(err)) from err
+        with self.runtime.command_log.receive("select", "mode", option, [self.charger]):
+            try:
+                self.charger.configure(mode=option)
+            except ValueError as err:
+                raise HomeAssistantError(str(err)) from err
         self.runtime.update()
 
 
@@ -62,7 +64,8 @@ class ScenarioSelect(SimEntity, SelectEntity):
         return self.runtime.scenario
 
     async def async_select_option(self, option):
-        self.runtime.scenario = option
+        with self.runtime.command_log.receive("select", "scenario", option):
+            self.runtime.scenario = option
         self.runtime.update()
 
 

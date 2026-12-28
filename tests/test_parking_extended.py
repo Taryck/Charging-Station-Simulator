@@ -106,3 +106,16 @@ def test_resume_preserves_energy_delivered_and_reduced_station_limit():
     assert c.start()
     assert c.setpoint == 12
     assert c.delivered_kwh == previous
+
+
+def test_prepared_minimum_survives_start_before_any_energy_delivered():
+    p = Parking(count=1)
+    c = p.chargers[0]
+    c.starting_current = 48
+    c.hardware_max = 48
+    assert c.set_current(6)
+    assert c.start() and c.setpoint == 6
+    c.stop()
+    p.tick(2)
+    assert c.delivered_kwh == 0
+    assert c.start() and c.setpoint == 6

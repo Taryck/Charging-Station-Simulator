@@ -135,7 +135,8 @@ async def run(directory, port):
         real("l3", 5)
         snap = await ws_call(hass, port, {"type": DOMAIN + "/dashboard"})
         row = snap["result"][0]
-        assert row["backend_version"] == "0.4.2" and row["output_entities"] == totals
+        version = json.loads((ROOT/"custom_components"/DOMAIN/"manifest.json").read_text())["version"]
+        assert row["backend_version"] == version and row["output_entities"] == totals
         assert "sensor.real_l3" in row["source_candidates"] and totals["l1"] not in row["source_candidates"]
         assert {"sensor.bad_current", "sensor.unitless"}.isdisjoint(row["source_candidates"])
         sources = {p: f"sensor.real_{p}" for p in PHASES}
@@ -258,7 +259,13 @@ async def run(directory, port):
             await wait_for(lambda: value(totals["l1"]) <= 57.5, "Dynamic overload not corrected")
             hass.states.async_set("sensor.shared_limit", 60000, {"unit_of_measurement": "mA"})
             await wait_for(lambda: sim.runtime_data.parking.limits["l1"] == 60, "Limit recovery failed")
-        print("Automatic regulation with real-input and dynamic limit variation passed.", flush=True)
+        diag_msg = {"type": DOMAIN+"/diagnostics", "entry": sim.entry_id}
+        assert not (await ws_call(hass, port, diag_msg, admin=False))["success"]
+        diag = (await ws_call(hass, port, diag_msg))["result"]
+        receipts = diag["sessions"]["command_log"]["events"]
+        assert any(e["action"] == "setpoint" and e["source"] == "number" and e["accepted"] for e in receipts)
+        assert diag["snapshot"]["rows"][0]["last_command"]["time"]
+        print("Automatic regulation, command receipts and diagnostic permissions passed.", flush=True)
 
         real("l1", "unavailable")
         await wait_for(lambda: hass.states.get(totals["l1"]).attributes.get("source_status") == "retained",
@@ -340,6 +347,58 @@ async def run(directory, port):
         assert [(c.mode, c.starting_current, c.target_kwh) for c in sim.runtime_data.parking.chargers] == profiles
         assert len(manager.subentries) == 2
         print("Random parking: increase/decrease, entity registry cleanup, linked manager replacement and persistence passed.", flush=True)
+
+        # Both new integrations: an actual Home Assistant scenario at 20 EVs.
+        if os.environ.get("TEST_PAIRED_LONG"):
+            assert hasattr(manager.runtime_data.controller, "_forecast"), "Paired test requires manager 0.5.5 or later"
+            import random
+            # Re-enable L1 background, choose 20 deterministic profiles.
+            active_sources = {p: f"sensor.real_{p}" for p in PHASES}
+            old_runtime = sim.runtime_data
+            assert (await ws_call(hass, port, {**change, "sources": active_sources}))["success"]
+            # ConfigEntry removes runtime_data while the integration unloads.
+            # Only inspect the replacement runtime once HA reports it loaded.
+            await wait_for(lambda: sim.state == ConfigEntryState.LOADED
+                           and getattr(sim, "runtime_data", None) is not None
+                           and sim.runtime_data is not old_runtime
+                           and sim.runtime_data.real_sources == active_sources,
+                           "Setting test sources failed")
+            for p, background in zip(PHASES, (8,10,12)):
+                real(p, background)
+            parking_cls = type(sim.runtime_data.parking)
+            original_random = parking_cls.random_parking
+            with patch.object(parking_cls, "random_parking", lambda parking,count: original_random(parking,count,random.Random(42))):
+                await regenerate(hass, sim, 20)
+            parking = sim.runtime_data.parking
+            parking.trip_delay = 15
+            assert (await ws_call(hass, port, {"type":DOMAIN+"/action","entry":sim.entry_id,"action":"start"}))["success"]
+            await wait_for(lambda: max(parking.totals().values()) >= 48, "Parking did not become loaded")
+            await asyncio.sleep(8)
+            assert max(parking.totals().values()) <= 60.5 and not parking.tripped
+            real("l1",28)
+            await wait_for(lambda: parking.base_currents["l1"] == 28, "Background change not seen")
+            await wait_for(lambda: max(parking.totals().values()) <= 60.5, "Failed to shed excess", seconds=12)
+            await asyncio.sleep(3)
+            assert not parking.tripped
+            controller = manager.runtime_data.controller
+            # Anticipatory regulation can prevent a measured overload entirely.
+            # Force an observed threshold crossing briefly with the real HA
+            # source, then verify the explicit end of the overload episode.
+            real("l1", 65)
+            await wait_for(lambda: controller._previous_overload is not None,
+                           "Observed overload was not logged", seconds=5)
+            for p, background in zip(PHASES, (0,0,0)):
+                real(p, background)
+            await wait_for(lambda: any(e["event"] == "overload_cleared" for e in controller.dashboard_audit),
+                           "No return to normal logged", seconds=12)
+            await wait_for(lambda: any(e["event"] == "command" and e["action"] == "start" for e in controller.dashboard_audit),
+                           "No controlled restart",seconds=55)
+            assert not any(e["event"] == "ack_timeout" for e in controller.dashboard_audit)
+            assert any(e["event"] == "overload_cleared" for e in controller.dashboard_audit)
+            assert not parking.tripped
+            diag = (await ws_call(hass,port,{"type":"ev_load_manager/diagnostics","entry":manager.entry_id}))["result"]
+            assert diag["operational_events"] and diag["detailed_events"]
+            print("20-borne real HA scenario: overload, controlled recovery, receipts and no false timeout passed.", flush=True)
     finally:
         for entry in (manager, sim):
             if entry is not None and entry.state == ConfigEntryState.LOADED:

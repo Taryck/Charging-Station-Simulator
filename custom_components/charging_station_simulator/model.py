@@ -29,6 +29,7 @@ class Charger:
     _taper_elapsed: float | None = None
     _stop_initial: float = 0.0
     _stop_remaining: float = 0.0
+    _explicit_setpoint: bool = False
 
     @property
     def vehicle_demand(self) -> float:
@@ -50,7 +51,7 @@ class Charger:
     def can_start(self) -> bool:
         if self.configuration_locked:
             return False
-        requested = self.starting_current if self.delivered_kwh <= 0 or self.state == "complete" else self.setpoint
+        requested = self.starting_current if not self._explicit_setpoint and (self.delivered_kwh <= 0 or self.state == "complete") else self.setpoint
         return self.hardware_min <= requested <= self.hardware_max
 
     def configure(self, *, mode=None, demand=None, target=None) -> None:
@@ -81,6 +82,7 @@ class Charger:
             self.target_kwh = target
         if self.delivered_kwh <= 0:
             self.setpoint = self.starting_current
+            self._explicit_setpoint = False
         self._taper_elapsed = None
 
     def start(self) -> bool:
@@ -91,7 +93,7 @@ class Charger:
         fresh = self.state in ("idle", "complete") and (
             self.delivered_kwh <= 0 or self.state == "complete"
         )
-        if fresh:
+        if fresh and not self._explicit_setpoint:
             self.setpoint = self.starting_current
         if self.state == "complete":
             self.delivered_kwh = 0.0
@@ -106,6 +108,7 @@ class Charger:
         if not self.hardware_min <= value <= self.hardware_max:
             return False
         self.setpoint = value
+        self._explicit_setpoint = True
         return True
 
     def stop(self) -> None:
@@ -145,6 +148,14 @@ class Charger:
         avg_a = 0.15 * (reference + knee) / 2 + 0.85 * (knee + self.hardware_min) / 2
         return 230.0 * len(self.active_phases) * avg_a * TAPER_DURATION_S / 3_600_000
 
+    @property
+    def expected_draw(self) -> float:
+        """Current physical target (before ramp), separate from authorization."""
+        ceiling = min(self.vehicle_demand, self.setpoint)
+        if self.tapering:
+            ceiling = min(ceiling, self._taper_current(self._taper_elapsed))
+        return ceiling
+
     def tick(self, dt: float, time_factor: float, rng: random.Random) -> None:
         if dt <= 0:
             return
@@ -163,6 +174,8 @@ class Charger:
             if self._stop_remaining <= 0:
                 self.actual = 0.0
                 self.state = "complete" if self.delivered_kwh >= self.target_kwh else "idle"
+                if self.state == "complete":
+                    self._explicit_setpoint = False
         else:
             self.actual = 0.0
         self.jitter = {p: rng.uniform(-0.2, 0.2) for p in PHASES}

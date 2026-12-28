@@ -1,7 +1,7 @@
 """Pure dashboard contract, shared by WebSocket handlers and unit tests."""
 
 
-def parking_snapshot(parking, sources=None, source_status=None):
+def parking_snapshot(parking, sources=None, source_status=None, last_commands=None):
     rows = []
     for c in parking.chargers:
         currents = c.current()
@@ -14,6 +14,7 @@ def parking_snapshot(parking, sources=None, source_status=None):
             "configuration_locked": c.configuration_locked,
             "can_start": c.can_start and not parking.tripped,
             "can_stop": c.state == "charging",
+            "last_command": (last_commands or {}).get(c.index),
             "currents": currents, "power_kw": 230 * sum(currents.values()) / 1000,
         })
     simulated = parking.simulated_totals()
