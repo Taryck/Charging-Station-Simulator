@@ -49,3 +49,20 @@ def test_live_reads_are_not_tied_to_publication_and_use_stable_suffixes():
     assert telemetry.live_reading(parking, "borne_01_l1", "number") is None
     parking.base_currents["l1"] = None
     assert telemetry.live_reading(parking, "total_l1", "sensor") == {"current_a": None}
+
+
+def test_previous_fractional_session_is_migrated_without_increasing_authorization():
+    from telemetry_test_package.model import migrate_setpoint
+    c = Parking(count=1).chargers[0]
+    c.setpoint, c.starting_current, c.actual, c.delivered_kwh = 12.3, 16.9, 12.2, 0.4
+    migrate_setpoint(c)
+    assert c.setpoint == 12 and c.starting_current == 16 and c.delivered_kwh == 0.4
+
+
+@pytest.mark.parametrize("value", [12.3, True, float("nan"), float("inf"), -1, 33])
+def test_invalid_setpoint_cannot_change_existing_authorization(value):
+    c = Parking(count=1).chargers[0]
+    before = c.setpoint
+    assert not c.set_current(value)
+    assert c.setpoint == before
+    assert c.set_current(12.0) and c.setpoint == 12

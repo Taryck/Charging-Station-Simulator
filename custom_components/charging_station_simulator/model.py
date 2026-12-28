@@ -13,6 +13,21 @@ RANDOM_PHASES = ("tri", "tri", "tri", "l1", "l2", "l3")
 TAPER_DURATION_S = 20 * 60  # Simulated seconds, scaled by Parking.multiplier
 
 
+def whole_amp(value):
+    """Integer amperes only, never NaN, infinity or boolean."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and float(value).is_integer()
+
+
+def migrate_setpoint(charger):
+    """Safely round down pre-0.4.6 fractional authorizations on load."""
+    low, high = math.ceil(charger.hardware_min), math.floor(charger.hardware_max)
+    if low > high:
+        raise ValueError("No whole-amp setpoint in charger bounds")
+    charger.setpoint = max(low, min(high, math.floor(charger.setpoint)))
+    charger.starting_current = max(low, min(high, math.floor(charger.starting_current)))
+
+
+
 @dataclass
 class Charger:
     index: int
@@ -60,7 +75,7 @@ class Charger:
             raise ValueError("Arrêter la borne avant de modifier sa configuration.")
         if mode is not None and mode not in MODES:
             raise ValueError("Mode de phases invalide.")
-        if demand is not None and not self.hardware_min <= demand <= self.hardware_max:
+        if demand is not None and (not whole_amp(demand) or not self.hardware_min <= demand <= self.hardware_max):
             raise ValueError(f"Demande VE hors limites matérielles ({self.hardware_min:g}–{self.hardware_max:g} A).")
         if target is not None and not 0.01 <= target <= 500:
             raise ValueError("Énergie cible : 0,01 à 500 kWh.")
@@ -105,9 +120,9 @@ class Charger:
 
     def set_current(self, value: float) -> bool:
         """Mimic a charger silently refusing an invalid limit."""
-        if not self.hardware_min <= value <= self.hardware_max:
+        if not whole_amp(value) or not self.hardware_min <= value <= self.hardware_max:
             return False
-        self.setpoint = value
+        self.setpoint = int(value)
         self._explicit_setpoint = True
         return True
 
@@ -178,7 +193,7 @@ class Charger:
                     self._explicit_setpoint = False
         else:
             self.actual = 0.0
-        self.jitter = {p: rng.uniform(-0.2, 0.2) for p in PHASES}
+        self.jitter = {p: rng.uniform(-0.3, 0.1) for p in PHASES}
         if self.state == "charging":
             self.delivered_kwh = min(self.target_kwh, self.delivered_kwh +
                                      (230 * sum(self.current().values()) * dt * time_factor / 3_600_000))
@@ -204,7 +219,7 @@ class Parking:
     def __post_init__(self):
         if not 1 <= self.count <= 100:
             raise ValueError("count must be between 1 and 100")
-        if self.multiplier <= 0 or self.trip_delay <= 0:
+        if not (math.isfinite(self.multiplier) and 0.1 <= self.multiplier <= 1000 and math.isfinite(self.trip_delay) and 1 <= self.trip_delay <= 3600):
             raise ValueError("multiplier and trip_delay must be positive")
         self.chargers = [Charger(i) for i in range(1, self.count + 1)]
         self.rng = random.Random(self.seed)
@@ -274,7 +289,7 @@ class Parking:
         rng.shuffle(modes)
         chargers = []
         for index, mode in enumerate(modes, 1):
-            demand = rng.choice(RANDOM_DEMANDS)
+            demand = rng.choice(RANDOM_DEMANDS if mode == "tri" else RANDOM_DEMANDS[:4])
             power_kw = 230 * demand * (3 if mode == "tri" else 1) / 1000
             minimum = math.ceil(min(120, max(5, power_kw)))
             maximum = math.floor(min(120, max(5, 4 * power_kw)))
@@ -303,8 +318,11 @@ class Parking:
             if c.state in ("charging", "stopping"):
                 continue
             c.mode = self.rng.choice(MODES)
+            if c.mode != "tri":
+                c.hardware_max = min(c.hardware_max, 32)
+                c.hardware_min = min(c.hardware_min, c.hardware_max)
             c.target_kwh = round(self.rng.uniform(minimum_kwh, maximum_kwh), 2)
-            c.starting_current = float(self.rng.randint(int(c.hardware_min), int(c.hardware_max)))
+            c.starting_current = float(self.rng.randint(math.ceil(c.hardware_min), math.floor(c.hardware_max)))
             c.setpoint = c.starting_current
             c.start()
 
@@ -322,14 +340,19 @@ class Parking:
             mode = row.get("mode", c.mode)
             if mode not in MODES:
                 raise ValueError(f"Invalid phase mode: {mode}")
-            c.mode = mode
-            c.hardware_min = float(row.get("hardware_min", c.hardware_min))
-            c.hardware_max = float(row.get("hardware_max", c.hardware_max))
-            c.starting_current = float(row.get("starting_current", c.starting_current))
-            c.target_kwh = float(row.get("target_kwh", c.target_kwh))
-            if c.hardware_min > c.hardware_max or c.target_kwh <= 0:
+            low, high, demand = (row.get(field, getattr(c, field))
+                                 for field in ("hardware_min", "hardware_max", "starting_current"))
+            target = float(row.get("target_kwh", c.target_kwh))
+            if (not all(whole_amp(v) for v in (low, high, demand))
+                    or not 1 <= low <= high <= 100
+                    or not math.isfinite(target) or target <= 0):
                 raise ValueError("Invalid charger limits or energy target")
-            c.setpoint = min(c.hardware_max, max(c.hardware_min, c.starting_current))
+            c.mode = mode
+            c.hardware_min = int(low)
+            c.hardware_max = int(high)
+            c.starting_current = min(high, max(low, demand))
+            c.target_kwh = target
+            c.setpoint = int(c.starting_current)
             if row.get("start", False):
                 c.start()
         if "limits" in data:

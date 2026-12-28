@@ -6,7 +6,7 @@ from contextlib import suppress
 import logging
 from dataclasses import asdict, fields
 from homeassistant.helpers.storage import Store
-from .model import Charger
+from .model import Charger, migrate_setpoint
 from .command_log import CommandLog
 
 from homeassistant.config_entries import ConfigEntry
@@ -96,7 +96,9 @@ class SimulationRuntime:
         for row in saved.get("chargers", []):
             index = row.get("index")
             if isinstance(index, int) and 1 <= index <= self.parking.count:
-                self.parking.chargers[index - 1] = Charger(**{k: v for k, v in row.items() if k in allowed})
+                charger = Charger(**{k: v for k, v in row.items() if k in allowed})
+                migrate_setpoint(charger)
+                self.parking.chargers[index - 1] = charger
         self.parking.tripped = bool(saved.get("tripped", False))
         if saved.get("real_sources", dict.fromkeys(self.real_sources)) == self.real_sources:
             self.parking.overload_elapsed = float(saved.get("overload_elapsed", 0))

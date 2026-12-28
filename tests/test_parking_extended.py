@@ -119,3 +119,14 @@ def test_prepared_minimum_survives_start_before_any_energy_delivered():
     p.tick(2)
     assert c.delivered_kwh == 0
     assert c.start() and c.setpoint == 6
+
+
+def test_scenario_rejects_fractional_command_without_mutating_charger():
+    import pytest
+    p = Parking(count=1)
+    charger = p.chargers[0]
+    with pytest.raises(ValueError):
+        p.load_scenario({"chargers":[{"id":1, "mode":"l1", "starting_current":12.3}]})
+    assert charger.setpoint == 16 and charger.mode == "tri"
+    p.load_scenario({"chargers":[{"id":1, "mode":"l1", "starting_current":12}]})
+    assert charger.setpoint == charger.vehicle_demand == 12

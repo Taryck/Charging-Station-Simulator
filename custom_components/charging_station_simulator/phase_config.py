@@ -39,10 +39,4 @@ def source_options(hass, entry, sources):
     values = {source_key(p): sources[p] or None for p in PHASES}
     if _validate_sources(hass, values, entry.runtime_data.real_sources):
         raise ValueError("Choisir des capteurs de courant externes au simulateur.")
-    candidates = set(current_candidates(hass))
-    configured = entry.runtime_data.real_sources
-    for p in PHASES:
-        value = values[source_key(p)]
-        if value and value not in candidates and value != configured.get(p):
-            raise ValueError(f"{p.upper()} : capteur de courant introuvable ou unité incompatible.")
     return {**entry.options, **values}

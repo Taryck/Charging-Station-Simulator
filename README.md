@@ -9,6 +9,24 @@ Integration Home Assistant installable via HACS. **Aucune commande n'est envoyé
 3. Configurer le **nombre de bornes** (1–100, défaut 10), le multiplicateur de temps (défaut ×10), le temps maximum de dépassement (défaut 15 s) la graine aléatoire et, facultativement, un capteur de courant réel par phase.
 
 
+## 0.4.6 — Consignes entières et profils réalistes
+
+- Consignes et demandes VE configurables au pas de 1 A. Les fractions sont
+  refusées ; les anciennes consignes fractionnaires sauvegardées sont
+  ramenées à l'ampère entier inférieur dans les limites matérielles.
+- Mesures par phase fluctuantes entre −0,3 A et +0,1 A autour du courant
+  simulé, indépendamment des autres phases.
+- Random : demande et maximum matériel limités à 32 A en monophasé ;
+  les profils triphasés peuvent atteindre 48 A.
+- Sécurité : contrôle des nombres finis et des commandes pendant une
+  reconstruction du parking. Les sources sont uniquement lues. Les interfaces
+  d'administration et diagnostics restent réservés aux administrateurs.
+  Les actions CI sont épinglées à des commits, avec permissions en lecture seule.
+  Les diagnostics contiennent potentiellement des données de consommation.
+  Une revue statique ne garantit pas l'absence de toute vulnérabilité.
+- La fréquence de publication HA et les exclusions Recorder de la version
+  précédente sont conservées. Pour le pilotage, utiliser la version 0.5.8.
+
 ## 0.4.5 — Réduction du débit de télémétrie et du volume Recorder
 
 - **Intervalle de publication HA** : 30 secondes réelles par défaut (1 à
@@ -192,8 +210,8 @@ faire consommer.
   et un monophasé sur chacune des phases L1, L2 et L3. Les profils sont
   mélangés ; les derniers profils, si la quantité n'est pas multiple de
   six, sont tirés sans remise dans un nouveau groupe.
-- Demande VE : tirage parmi 8, 16, 24, 32, 40 et 48 A, avec un maximum
-  matériel d'au moins 32 A et au moins égal à la demande.
+- Demande VE : 8, 16, 24 ou 32 A en monophasé et 8, 16, 24, 32, 40 ou 48 A en triphasé.
+  Maximum matériel de 32 A en monophasé et d’au moins 32 A en triphasé.
 - Énergie cible : nombre entier de kWh entre 5 et 120, selon une durée
   de charge nominale d'environ 1 à 4 heures à la puissance du profil.
   La puissance nominale est calculée par `230 × demande (A) × nombre de phases / 1000`.
@@ -241,7 +259,7 @@ Les identifiants d'entités peuvent recevoir un suffixe si déjà utilisés sur 
 
 - Pour chaque phase, `total = courant réel mesuré + somme des courants des bornes virtuelles`. Sans capteur réel choisi, le comportement précédent est conservé.
 - Les bornes sont toutes triphasées capables de fonctionner en `tri` ou en monophasé sur `l1`, `l2` ou `l3`.
-- Pour une borne triphasée, chaque phase reçoit un bruit indépendant de ±0,2 A, les valeurs restent liées à la consigne.
+- Pour une borne triphasée, chaque phase reçoit un bruit indépendant de −0,3 à +0,1 A, les valeurs restent liées à la consigne.
 - Le courant physique monte/descend de **1 à 2 A/s** en temps réel après changement de consigne, même avec un multiplicateur d'énergie ×20.
 - La commande d'arrêt ramène le courant à 0 A en **2 secondes réelles**. À la fin de la quantité d'énergie demandée, la borne s'arrête aussi.
 - L'énergie cumulée est calculée à 230 V phase-neutre et avec le multiplicateur de temps : `dE (kWh) = 230 × Σ(Iphase) × secondes_reelles × multiplicateur / 3600000`.

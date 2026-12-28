@@ -56,7 +56,7 @@ def test_configuration_phase_energy_and_live_setpoint():
     row = snapshot(p)["rows"][0]
     assert row["configuration_locked"] and row["can_stop"]
     assert row["currents"]["l1"] == row["currents"]["l3"] == 0
-    assert row["actual"] == 12 and row["demand"] == 16 and row["setpoint"] == 12
+    assert 11.7 <= row["actual"] <= 12.1 and row["demand"] == 16 and row["setpoint"] == 12
     assert row["power_kw"] == pytest.approx(230 * row["currents"]["l2"] / 1000)
     assert row["target"] == 14 and row["remaining"] == pytest.approx(14 - row["delivered"])
     apply(p, {"action": "edit", "charger": 1, "setpoint": 32})

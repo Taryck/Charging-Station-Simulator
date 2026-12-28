@@ -29,6 +29,8 @@ def test_random_park_replaces_sessions_and_preserves_settings(count):
         assert c.index == i and all(c is not old for old in previous)
         assert c.state == "idle" and c.actual == 0 and c.delivered_kwh == 0
         assert c.starting_current in (8,16,24,32,40,48)
+        if c.mode != "tri":
+            assert c.hardware_max == 32 and c.starting_current <= 32
         assert c.hardware_min <= c.setpoint == c.starting_current <= c.hardware_max
         kw = 230 * c.starting_current * len(c.active_phases) / 1000
         assert math.ceil(max(5, kw)) <= c.target_kwh <= math.floor(min(120, max(5, 4*kw)))

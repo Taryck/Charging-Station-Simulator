@@ -41,7 +41,7 @@ def setpoint_attributes(charger):
             "simulator_expected_draw_a": round(charger.expected_draw, 3),
             "simulator_session_state": charger.state,
             "simulator_remaining_kwh": round(charger.remaining_kwh, 5),
-            "step": 0.1}
+            "step": 1}
 
 
 def live_reading(parking, suffix, domain):
