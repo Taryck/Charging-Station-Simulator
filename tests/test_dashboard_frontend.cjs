@@ -34,7 +34,7 @@ const { chromium } = require("playwright");
         configuration_locked: false, can_start: true, can_stop: false,
         currents: {l1:0,l2:0,l3:0}, power_kw: 0, remaining_real_seconds: i===0 ? 1250 : null
       }));
-      const entry = {id:"test",name:"Parking simulé",rows,time_factor:10,
+      const entry = {id:"test",name:"Parking simulé",rows,time_factor:10,telemetry_interval:30,
         backend_version: version,
         source_candidates:["sensor.lixee_irms1","sensor.lixee_irms2","sensor.lixee_irms3","sensor.lixee_other",...Array.from({length:500},(_,i)=>"sensor.current_"+i)],
         output_entities:{l1:"sensor.ev_sim_total_l1",l2:"sensor.ev_sim_total_l2",l3:"sensor.ev_sim_total_l3"},
@@ -62,6 +62,9 @@ const { chromium } = require("playwright");
             const payload=structuredClone(entry);
             if(window.legacy)for(const key of ["backend_version","source_candidates","output_entities","source_entities","source_status","real_currents","simulated_currents"])delete payload[key];
             return [payload];
+          }
+          if (msg.type.endsWith("/configure_telemetry")) {
+            window.commands.push(msg);entry.telemetry_interval=msg.interval;return {};
           }
           if (msg.type.endsWith("/configure_sources")) {
             window.commands.push(msg);entry.source_entities=msg.sources;return {};
@@ -107,6 +110,11 @@ const { chromium } = require("playwright");
     await page.evaluate(()=>window.legacy=false);
     await page.waitForFunction(()=>!document.querySelector("charging-station-simulator-panel").shadowRoot.querySelector("ha-entity-picker").disabled);
     assert.equal(await nativeValue(source),"sensor.lixee_irms1");
+    const interval = page.getByRole("spinbutton",{name:"Intervalle de publication des mesures (s)"});
+    assert.equal(await interval.inputValue(),"30");
+    await interval.fill("60");
+    await interval.press("Tab");
+    await page.waitForFunction(()=>window.entry.telemetry_interval===60);
     assert.ok(await page.getByText("Sortie pilotage : sensor.ev_sim_total_l1",{exact:true}).isVisible());
     assert.equal(await source.evaluate(el=>el.includeEntities.length),504);
     assert.equal(await source.evaluate(el=>el.allowCustomEntity),false);

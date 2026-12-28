@@ -8,6 +8,7 @@
           "name": "Nom du parking",
           "count": "Nombre de bornes",
           "time_factor": "Multiplicateur du temps pour l’énergie",
+          "telemetry_interval": "Intervalle de publication des mesures",
           "trip_delay": "Durée maximale de dépassement continu (s)",
           "seed": "Graine aléatoire",
           "source_l1": "Capteur réel L1 (facultatif)",
@@ -16,6 +17,7 @@
         },
         "description": "Choisir un capteur de courant réel par phase (facultatif). Le simulateur ajoute uniquement ses bornes virtuelles à cette mesure. Laisser vide pour une phase sans consommation réelle. La limite de courant est réglée dans Pilotage VE après synchronisation.",
         "data_description": {
+          "telemetry_interval": "En secondes réelles (30 par défaut). Les courants totaux des phases raccordées suivent les rapports des capteurs réels ; les autres mesures suivent cet intervalle.",
           "source_l1": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur.",
           "source_l2": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur.",
           "source_l3": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur."
@@ -44,6 +46,7 @@
           "name": "Nom du parking",
           "count": "Nombre de bornes",
           "time_factor": "Multiplicateur du temps pour l’énergie",
+          "telemetry_interval": "Intervalle de publication des mesures",
           "trip_delay": "Durée maximale de dépassement continu (s)",
           "seed": "Graine aléatoire",
           "source_l1": "Capteur réel L1 (facultatif)",
@@ -52,6 +55,7 @@
         },
         "description": "Choisir un capteur de courant réel par phase (facultatif). Le simulateur ajoute uniquement ses bornes virtuelles à cette mesure. Laisser vide pour une phase sans consommation réelle. La limite de courant est réglée dans Pilotage VE après synchronisation.",
         "data_description": {
+          "telemetry_interval": "En secondes réelles (30 par défaut). Les courants totaux des phases raccordées suivent les rapports des capteurs réels ; les autres mesures suivent cet intervalle.",
           "source_l1": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur.",
           "source_l2": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur.",
           "source_l3": "Capteur de courant en A, mA ou kA, en lecture seule. Ne pas sélectionner un compteur du simulateur."

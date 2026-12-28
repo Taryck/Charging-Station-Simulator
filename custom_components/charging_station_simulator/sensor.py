@@ -1,5 +1,7 @@
 """Virtual meter and charger telemetry, updated from the same model."""
 from homeassistant.components.sensor import SensorEntity, SensorDeviceClass, SensorStateClass
+from homeassistant.core import callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .entity import SimEntity
 from .model import PHASES
@@ -18,6 +20,14 @@ class CurrentSensor(SimEntity, SensorEntity):
         super().__init__(runtime, suffix, label, charger)
         self._attr_translation_key = self._translation_category
         self._attr_translation_placeholders = {"phase": phase.upper(), "index": f"{charger.index:02d}" if charger else ""}
+
+    @property
+    def publication_signal(self):
+        return (self.runtime.phase_signal(self.phase) if self.charger is None
+                else self.runtime.telemetry_signal)
+
+    # Keep useful live breakdown but avoid unique attribute blobs in Recorder.
+    _unrecorded_attributes = frozenset({"real_current_a", "simulated_current_a"})
 
     @property
     def native_value(self):
@@ -40,7 +50,13 @@ class CurrentSensor(SimEntity, SensorEntity):
                 "simulated_current_a": parking.simulated_totals()[self.phase]}
 
 
-class EnergySensor(SimEntity, SensorEntity):
+class PeriodicSensor(SimEntity, SensorEntity):
+    @property
+    def publication_signal(self):
+        return self.runtime.telemetry_signal
+
+
+class EnergySensor(PeriodicSensor):
     _attr_native_unit_of_measurement = "kWh"
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_state_class = SensorStateClass.TOTAL
@@ -56,7 +72,39 @@ class EnergySensor(SimEntity, SensorEntity):
         return round(self.charger.delivered_kwh, 5)
 
 
-class StatusSensor(SimEntity, SensorEntity):
+class DiscreteStatusSensor(PeriodicSensor):
+    """Publish measurements at the interval, but report status transitions now."""
+    async def async_added_to_hass(self):
+        self._last_control_state = self.control_state()
+        await super().async_added_to_hass()
+        self.async_on_remove(async_dispatcher_connect(self.hass, self.runtime.signal, self._control_updated))
+
+    def control_state(self):
+        return self.native_value
+
+    @callback
+    def _control_updated(self):
+        state = self.control_state()
+        if state != self._last_control_state:
+            self._last_control_state = state
+            self.async_write_ha_state()
+
+    @callback
+    def _updated(self):
+        self._last_control_state = self.control_state()
+        self.async_write_ha_state()
+
+
+class StatusSensor(DiscreteStatusSensor):
+    _unrecorded_attributes = frozenset({"physical_current_a", "delivered_kwh",
+                                        "last_command", "taper_elapsed_simulated_s"})
+
+    def control_state(self):
+        c = self.charger
+        return (c.state, c.mode, c.setpoint, c.starting_current, c.target_kwh,
+                c.hardware_min, c.hardware_max,
+                self.runtime.command_log.last.get(c.index, {}).get("seq"))
+
     def __init__(self, runtime, charger):
         super().__init__(runtime, f"borne_{charger.index:02d}_status",
                          f"EV Sim Borne {charger.index:02d} Status", charger)
@@ -80,7 +128,10 @@ class StatusSensor(SimEntity, SensorEntity):
                 "taper_elapsed_simulated_s": round(c._taper_elapsed or 0, 1)}
 
 
-class ParkingStatus(SimEntity, SensorEntity):
+class ParkingStatus(DiscreteStatusSensor):
+    _unrecorded_attributes = frozenset({"overload_elapsed_s", "totals_a", "real_currents_a",
+                                       "simulated_currents_a", "excess_a"})
+
     def __init__(self, runtime):
         super().__init__(runtime, "parking_status", "EV Sim Parking Status")
         self._attr_translation_key = "parking_status"
@@ -99,7 +150,7 @@ class ParkingStatus(SimEntity, SensorEntity):
                 "simulated_currents_a": p.simulated_totals(),
                 "source_entities": self.runtime.real_sources.copy(),
                 "source_status": self.runtime.source_status.copy(),
-                "excess_a": p.excess(), "elapsed_real_s": round(p.elapsed, 1)}
+                "excess_a": p.excess()}
 
 
 async def async_setup_entry(hass, entry, async_add_entities):

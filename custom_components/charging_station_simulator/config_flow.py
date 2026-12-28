@@ -4,7 +4,7 @@ from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er, selector
 
-from .const import DOMAIN
+from .const import DOMAIN, CONF_TELEMETRY_INTERVAL, DEFAULT_TELEMETRY_INTERVAL, MIN_TELEMETRY_INTERVAL, MAX_TELEMETRY_INTERVAL
 from .model import DEFAULT_TIME_FACTOR
 from .background import PHASES, source_key
 from .phase_config import current_candidates
@@ -21,6 +21,11 @@ def _schema(hass, values=None):
         vol.Required("trip_delay", default=d.get("trip_delay", 15)):
             vol.All(vol.Coerce(float), vol.Range(min=1, max=3600)),
         vol.Required("seed", default=d.get("seed", 12345)): vol.Coerce(int),
+        vol.Required(CONF_TELEMETRY_INTERVAL, default=d.get(CONF_TELEMETRY_INTERVAL, DEFAULT_TELEMETRY_INTERVAL)):
+            selector.NumberSelector(selector.NumberSelectorConfig(
+                min=MIN_TELEMETRY_INTERVAL, max=MAX_TELEMETRY_INTERVAL, step=1,
+                unit_of_measurement="s", mode=selector.NumberSelectorMode.BOX)),
+
     }
     candidates = current_candidates(hass)
     for phase in PHASES:
@@ -62,7 +67,7 @@ class ChargingStationSimulatorConfigFlow(config_entries.ConfigFlow, domain=DOMAI
         if user_input is not None:
             errors = _validate_sources(self.hass, user_input)
             if not errors:
-                return self.async_create_entry(title=user_input["name"], data=_settings(user_input))
+                return self.async_create_entry(title=user_input["name"], data=_settings({CONF_TELEMETRY_INTERVAL: DEFAULT_TELEMETRY_INTERVAL, **user_input}))
         return self.async_show_form(step_id="user", data_schema=_schema(self.hass, user_input), errors=errors)
 
     @staticmethod
@@ -83,7 +88,7 @@ class ChargingStationSimulatorOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             errors = _validate_sources(self.hass, user_input, {p: data.get(source_key(p)) for p in PHASES})
             if not errors:
-                return self.async_create_entry(title="", data={**self.config_entry.options, **_settings(user_input)})
+                return self.async_create_entry(title="", data={**self.config_entry.options, **_settings({CONF_TELEMETRY_INTERVAL: data.get(CONF_TELEMETRY_INTERVAL, DEFAULT_TELEMETRY_INTERVAL), **user_input})})
             data = _settings(user_input)
         return self.async_show_form(step_id="settings", data_schema=_schema(self.hass, data), errors=errors)
 
