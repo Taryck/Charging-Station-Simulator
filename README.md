@@ -1,5 +1,8 @@
 # Charging Station Simulator / Simulateur de bornes de recharge
 
+[Architecture et contrat avec Pilotage recharge VE](ARCHITECTURE.md). Version 0.4.7 : architecture documentée et migration des scénarios de test de l’ancien simulateur ; aucune modification du moteur physique.
+
+
 Integration Home Assistant installable via HACS. **Aucune commande n'est envoyée à un appareil physique.** Depuis la version 0.4.0, les courants de capteurs réels peuvent être lus et additionnés à la consommation des bornes virtuelles.
 
 ## Installation
@@ -25,7 +28,7 @@ Integration Home Assistant installable via HACS. **Aucune commande n'est envoyé
   Les diagnostics contiennent potentiellement des données de consommation.
   Une revue statique ne garantit pas l'absence de toute vulnérabilité.
 - La fréquence de publication HA et les exclusions Recorder de la version
-  précédente sont conservées. Pour le pilotage, utiliser la version 0.5.8.
+  précédente sont conservées. Pour le pilotage, utiliser la version 0.5.9.
 
 ## 0.4.5 — Réduction du débit de télémétrie et du volume Recorder
 

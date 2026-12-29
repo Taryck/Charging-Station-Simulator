@@ -1,5 +1,5 @@
 const DOMAIN = "charging_station_simulator";
-const VERSION = "0.4.6";
+const VERSION = "0.4.7";
 const CONFIG_URL = "/config/integrations/integration/charging_station_simulator";
 const STATES = {idle: "À l’arrêt", charging: "En charge", stopping: "Arrêt en cours", complete: "Terminée"};
 const MODES = {tri: "Triphasé", l1: "Mono · L1", l2: "Mono · L2", l3: "Mono · L3"};
