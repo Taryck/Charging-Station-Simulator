@@ -1,0 +1,294 @@
+{
+  "cases": [
+    {
+      "id": "mono_phase_l2",
+      "count": 3,
+      "multiplier": 5,
+      "limits": {
+        "l1": 40,
+        "l2": 14,
+        "l3": 40
+      },
+      "trip_delay": 15,
+      "chargers": [
+        {
+          "id": 1,
+          "mode": "l2",
+          "starting_current": 12,
+          "hardware_min": 8,
+          "target_kwh": 5,
+          "start": true
+        },
+        {
+          "id": 2,
+          "mode": "tri",
+          "starting_current": 8,
+          "hardware_min": 6,
+          "target_kwh": 6,
+          "start": true
+        }
+      ]
+    },
+    {
+      "id": "ten_triphase",
+      "count": 10,
+      "multiplier": 20,
+      "limits": {
+        "l1": 70,
+        "l2": 70,
+        "l3": 70
+      },
+      "trip_delay": 20,
+      "chargers": [
+        {
+          "id": 1,
+          "mode": "tri",
+          "starting_current": 8,
+          "hardware_min": 6,
+          "target_kwh": 10,
+          "start": true
+        },
+        {
+          "id": 2,
+          "mode": "tri",
+          "starting_current": 10,
+          "hardware_min": 6,
+          "target_kwh": 11,
+          "start": true
+        },
+        {
+          "id": 3,
+          "mode": "tri",
+          "starting_current": 12,
+          "hardware_min": 6,
+          "target_kwh": 12,
+          "start": true
+        },
+        {
+          "id": 4,
+          "mode": "tri",
+          "starting_current": 14,
+          "hardware_min": 6,
+          "target_kwh": 13,
+          "start": true
+        },
+        {
+          "id": 5,
+          "mode": "tri",
+          "starting_current": 16,
+          "hardware_min": 6,
+          "target_kwh": 14,
+          "start": true
+        },
+        {
+          "id": 6,
+          "mode": "tri",
+          "starting_current": 8,
+          "hardware_min": 6,
+          "target_kwh": 15,
+          "start": true
+        },
+        {
+          "id": 7,
+          "mode": "tri",
+          "starting_current": 10,
+          "hardware_min": 6,
+          "target_kwh": 16,
+          "start": true
+        },
+        {
+          "id": 8,
+          "mode": "tri",
+          "starting_current": 12,
+          "hardware_min": 6,
+          "target_kwh": 17,
+          "start": true
+        },
+        {
+          "id": 9,
+          "mode": "tri",
+          "starting_current": 14,
+          "hardware_min": 6,
+          "target_kwh": 18,
+          "start": true
+        },
+        {
+          "id": 10,
+          "mode": "tri",
+          "starting_current": 16,
+          "hardware_min": 6,
+          "target_kwh": 19,
+          "start": true
+        }
+      ]
+    },
+    {
+      "id": "mixed_modes",
+      "count": 10,
+      "multiplier": 5,
+      "limits": {
+        "l1": 30,
+        "l2": 30,
+        "l3": 30
+      },
+      "trip_delay": 20,
+      "chargers": [
+        {
+          "id": 1,
+          "mode": "l1",
+          "starting_current": 10,
+          "hardware_min": 8,
+          "target_kwh": 5,
+          "start": true
+        },
+        {
+          "id": 2,
+          "mode": "tri",
+          "starting_current": 10,
+          "hardware_min": 8,
+          "target_kwh": 6,
+          "start": true
+        },
+        {
+          "id": 3,
+          "mode": "l2",
+          "starting_current": 10,
+          "hardware_min": 8,
+          "target_kwh": 7,
+          "start": true
+        },
+        {
+          "id": 4,
+          "mode": "l3",
+          "starting_current": 10,
+          "hardware_min": 8,
+          "target_kwh": 8,
+          "start": true
+        },
+        {
+          "id": 5,
+          "mode": "l1",
+          "starting_current": 10,
+          "hardware_min": 8,
+          "target_kwh": 9,
+          "start": true
+        },
+        {
+          "id": 6,
+          "mode": "tri",
+          "starting_current": 10,
+          "hardware_min": 8,
+          "target_kwh": 10,
+          "start": true
+        },
+        {
+          "id": 7,
+          "mode": "l2",
+          "starting_current": 10,
+          "hardware_min": 8,
+          "target_kwh": 11,
+          "start": true
+        },
+        {
+          "id": 8,
+          "mode": "l3",
+          "starting_current": 10,
+          "hardware_min": 8,
+          "target_kwh": 12,
+          "start": true
+        },
+        {
+          "id": 9,
+          "mode": "l1",
+          "starting_current": 10,
+          "hardware_min": 8,
+          "target_kwh": 13,
+          "start": true
+        },
+        {
+          "id": 10,
+          "mode": "tri",
+          "starting_current": 10,
+          "hardware_min": 8,
+          "target_kwh": 14,
+          "start": true
+        }
+      ]
+    },
+    {
+      "id": "hardware_min_mismatch",
+      "count": 2,
+      "multiplier": 5,
+      "limits": {
+        "l1": 15,
+        "l2": 15,
+        "l3": 15
+      },
+      "trip_delay": 20,
+      "chargers": [
+        {
+          "id": 1,
+          "mode": "tri",
+          "starting_current": 16,
+          "hardware_min": 12,
+          "target_kwh": 25,
+          "start": true
+        }
+      ]
+    },
+    {
+      "id": "energy_completion",
+      "count": 1,
+      "multiplier": 20,
+      "limits": {
+        "l1": 50,
+        "l2": 50,
+        "l3": 50
+      },
+      "trip_delay": 30,
+      "chargers": [
+        {
+          "id": 1,
+          "mode": "tri",
+          "starting_current": 16,
+          "hardware_min": 8,
+          "target_kwh": 0.02,
+          "start": true
+        }
+      ]
+    },
+    {
+      "id": "breaker_timeout",
+      "count": 3,
+      "multiplier": 5,
+      "limits": {
+        "l1": 5,
+        "l2": 5,
+        "l3": 5
+      },
+      "trip_delay": 4,
+      "chargers": [
+        {
+          "id": 1,
+          "mode": "tri",
+          "starting_current": 16,
+          "hardware_min": 8,
+          "target_kwh": 25,
+          "start": true
+        }
+      ]
+    },
+    {
+      "id": "number_of_chargers",
+      "count": 24,
+      "multiplier": 5,
+      "limits": {
+        "l1": 200,
+        "l2": 200,
+        "l3": 200
+      },
+      "trip_delay": 60,
+      "chargers": []
+    }
+  ]
+}
